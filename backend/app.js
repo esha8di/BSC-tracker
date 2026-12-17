@@ -1,0 +1,201 @@
+// The Express app, shared by the local server (server.js) and Vercel (api/index.js).
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
+const express = require('express');
+const mongoose = require('mongoose');
+const Entry = require('./models/Entry');
+const Topic = require('./models/Topic');
+const subjects = require('./subjects');
+const users = require('./users');
+
+const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/bcs_tracker';
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const SUBJECT_IDS = new Set(subjects.map((s) => s.id));
+const USER_IDS = new Set(users.map((u) => u.id));
+
+// Fail fast instead of hanging when the database is down.
+mongoose.set('bufferCommands', false);
+
+const app = express();
+app.use(express.json({ limit: '20kb' }));
+app.use(express.static(path.join(__dirname, '..', 'frontend')));
+
+function addDays(iso, n) {
+  const d = new Date(iso + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+// A cell can hold several topics: one per line or separated by commas.
+function splitTopics(text) {
+  return [...new Set(
+    String(text || '')
+      .split(/[\n,;]+/)
+      .map((t) => t.trim().replace(/\s+/g, ' '))
+      .filter((t) => t && t.length <= 200)
+  )];
+}
+
+async function addTopicsToList(user, subject, date, text) {
+  for (const name of splitTopics(text)) {
+    await Topic.updateOne(
+      { user, subject, name },
+      { $setOnInsert: { date } },
+      { upsert: true }
+    );
+  }
+}
+
+const badRequest = (res, msg) => res.status(400).json({ error: msg });
+
+app.get('/api/subjects', (req, res) => res.json(subjects));
+app.get('/api/users', (req, res) => res.json(users));
+
+// Everything below needs the database (connects on first use — works on Vercel too).
+app.use('/api', async (req, res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch (err) {
+    console.error('MongoDB connection failed:', err.message);
+    res.status(503).json({ error: 'Database not connected' });
+  }
+});
+
+// ---------- weekly table ----------
+
+// GET /api/week?user=esha&start=2026-12-12  -> that person's entries for start .. start+6
+app.get('/api/week', async (req, res, next) => {
+  try {
+    const { user, start } = req.query;
+    if (!USER_IDS.has(user)) return badRequest(res, 'Unknown user');
+    if (!DATE_RE.test(start || '')) return badRequest(res, 'start must be YYYY-MM-DD');
+    const end = addDays(start, 6);
+    const entries = await Entry.find(
+      { user, date: { $gte: start, $lte: end } },
+      { _id: 0, date: 1, subject: 1, topic: 1 }
+    ).lean();
+    res.json({ start, end, entries });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PUT /api/entry  { user, date, subject, topic, final }
+// Empty topic deletes the cell. `final: true` (sent when you leave the cell)
+// also adds the cell's topics to the completed-topics list.
+app.put('/api/entry', async (req, res, next) => {
+  try {
+    const { user, date, subject, final } = req.body || {};
+    const topic = String(req.body?.topic ?? '').trim();
+    if (!USER_IDS.has(user)) return badRequest(res, 'Unknown user');
+    if (!DATE_RE.test(date || '')) return badRequest(res, 'Invalid date');
+    if (!SUBJECT_IDS.has(subject)) return badRequest(res, 'Unknown subject');
+    if (topic.length > 1000) return badRequest(res, 'Topic too long');
+
+    if (!topic) {
+      await Entry.deleteOne({ user, date, subject });
+      return res.json({ ok: true, deleted: true });
+    }
+    await Entry.updateOne({ user, date, subject }, { $set: { topic } }, { upsert: true, runValidators: true });
+    if (final) await addTopicsToList(user, subject, date, topic);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------- completed-topics list ----------
+
+// GET /api/topics?user=esha
+app.get('/api/topics', async (req, res, next) => {
+  try {
+    const { user } = req.query;
+    if (!USER_IDS.has(user)) return badRequest(res, 'Unknown user');
+    const topics = await Topic.find({ user }, { user: 0, __v: 0, updatedAt: 0 })
+      .sort({ date: 1, createdAt: 1 })
+      .lean();
+    res.json(topics);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/topics  { user, subject, name }  -> add a topic by hand
+app.post('/api/topics', async (req, res, next) => {
+  try {
+    const { user, subject } = req.body || {};
+    const name = String(req.body?.name ?? '').trim().replace(/\s+/g, ' ');
+    if (!USER_IDS.has(user)) return badRequest(res, 'Unknown user');
+    if (!SUBJECT_IDS.has(subject)) return badRequest(res, 'Unknown subject');
+    if (!name || name.length > 200) return badRequest(res, 'Invalid name');
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const topic = await Topic.create({ user, subject, name, date: today });
+    res.status(201).json(topic);
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Topic already in list' });
+    next(err);
+  }
+});
+
+// PATCH /api/topics/:id  { name }  -> rename
+app.patch('/api/topics/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return badRequest(res, 'Invalid id');
+    const name = String(req.body?.name ?? '').trim().replace(/\s+/g, ' ');
+    if (!name || name.length > 200) return badRequest(res, 'Invalid name');
+    const topic = await Topic.findByIdAndUpdate(req.params.id, { $set: { name } }, { new: true });
+    if (!topic) return res.status(404).json({ error: 'Not found' });
+    res.json(topic);
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Topic already in list' });
+    next(err);
+  }
+});
+
+// DELETE /api/topics/:id
+app.delete('/api/topics/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return badRequest(res, 'Invalid id');
+    await Topic.deleteOne({ _id: req.params.id });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.use((err, req, res, next) => {
+  console.error(err);
+  res.status(500).json({ error: 'Server error' });
+});
+
+// One-time upgrades for data saved before the two-person version.
+async function migrate() {
+  const owned = await Entry.updateMany({ user: { $exists: false } }, { $set: { user: users[0].id } });
+  if (owned.modifiedCount) console.log(`Gave ${owned.modifiedCount} old entries to ${users[0].name}`);
+  await Entry.syncIndexes(); // drops the old one-person unique index
+  await Topic.syncIndexes();
+
+  if ((await Topic.estimatedDocumentCount()) === 0) {
+    const all = await Entry.find().sort({ date: 1 }).lean();
+    for (const e of all) await addTopicsToList(e.user, e.subject, e.date, e.topic);
+    if (all.length) console.log('Built completed-topics list from existing entries');
+  }
+}
+
+// Connect once and reuse the connection; if it fails, the next request tries again.
+let connecting = null;
+function connectDB() {
+  if (mongoose.connection.readyState === 1) return Promise.resolve();
+  if (!connecting) {
+    connecting = mongoose
+      .connect(MONGO_URI, { serverSelectionTimeoutMS: 8000 })
+      .then(() => { console.log('MongoDB connected'); return migrate(); })
+      .catch((err) => { connecting = null; throw err; });
+  }
+  return connecting;
+}
+
+module.exports = app;
+module.exports.connectDB = connectDB;

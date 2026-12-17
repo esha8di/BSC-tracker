@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>বিসিএস প্রস্তুতি ট্র্যাকার</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <h1>বিসিএস প্রস্তুতি ট্র্যাকার</h1>
+      <div id="users" class="users" role="tablist" aria-label="কার ট্র্যাকার"></div>
+    </div>
+    <div class="nav week-only">
+      <button id="prev" class="arrow" aria-label="আগের সপ্তাহ">‹</button>
+      <div class="range">
+        <div id="range-text">…</div>
+        <div id="week-count" class="muted"></div>
+      </div>
+      <button id="next" class="arrow" aria-label="পরের সপ্তাহ">›</button>
+    </div>
+    <div class="actions">
+      <button id="today" class="pill week-only">এই সপ্তাহ</button>
+      <span id="status" class="status" aria-live="polite"></span>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button data-view="week" class="tab active">📅 সাপ্তাহিক টেবিল</button>
+    <button data-view="topics" class="tab">✅ সম্পন্ন টপিক</button>
+  </nav>
+
+  <main id="viewport" class="viewport week-only">
+    <div id="page" class="page"></div>
+  </main>
+  <p class="hint muted week-only">ডানে/বামে সোয়াইপ করুন অথবা ← → কী চাপুন সপ্তাহ পরিবর্তন করতে · একাধিক টপিক কমা বা নতুন লাইনে লিখুন</p>
+
+  <section id="topics-view" class="topics-view" hidden></section>
+
+  <script src="app.js"></script>
+</body>
+</html>
