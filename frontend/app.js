@@ -595,13 +595,9 @@ function renderMaterials(user, all) {
   summary.className = 'topics-summary';
   materialsView.appendChild(summary);
   const updateSummary = () => {
-    const items = [...bySubject.values()].flat();
-    const done = items.filter((m) => statusOf(m) === 'done').length;
+    const total = [...bySubject.values()].reduce((n, l) => n + l.length, 0);
     const name = users.find((u) => u.id === user)?.name || user;
-    summary.innerHTML =
-      `${name} — মোট <b>${bn(items.length)}</b>টি ম্যাটেরিয়াল · ` +
-      `<span class="sum-done">✓ ${bn(done)}টি শেষ</span> · ` +
-      `<span class="sum-pending">✗ ${bn(items.length - done)}টি বাকি</span>`;
+    summary.innerHTML = `${name} — মোট <b>${bn(total)}</b>টি ম্যাটেরিয়াল`;
   };
   updateSummary();
 
@@ -627,8 +623,7 @@ function renderMaterials(user, all) {
     empty.textContent = 'এখনো কোনো ম্যাটেরিয়াল নেই';
 
     const refresh = () => {
-      const done = list.filter((m) => statusOf(m) === 'done').length;
-      badge.textContent = `${bn(done)}/${bn(list.length)} শেষ`;
+      badge.textContent = `${bn(list.length)}টি`;
       badge.className = 'badge' + (list.length ? '' : ' zero');
       empty.hidden = list.length > 0;
       updateSummary();
@@ -638,8 +633,6 @@ function renderMaterials(user, all) {
 
     const addItem = (m) => {
       const li = document.createElement('li');
-      const stBtn = document.createElement('button');
-      stBtn.className = 'st';
       const input = document.createElement('input');
       input.value = m.name;
       input.maxLength = 200;
@@ -658,24 +651,12 @@ function renderMaterials(user, all) {
       del.textContent = '×';
 
       const paint = () => {
-        const st = statusOf(m);
-        li.className = st;
-        stBtn.textContent = st === 'done' ? '✓' : '✗';
-        stBtn.title = st === 'done' ? 'শেষ — ক্লিক করে "বাকি" করুন' : 'বাকি — ক্লিক করে "শেষ" করুন';
         linkA.hidden = !m.link;
         if (m.link) linkA.href = m.link; else linkA.removeAttribute('href');
         linkBtn.textContent = m.link ? '✎' : '+🔗';
         linkBtn.title = m.link ? 'লিংক বদলান' : 'লিংক যোগ করুন';
       };
       paint();
-
-      stBtn.addEventListener('click', async () => {
-        const old = statusOf(m);
-        m.status = old === 'done' ? 'pending' : 'done';
-        paint(); refresh();
-        try { await patch(m, { status: m.status }); }
-        catch (err) { m.status = old; paint(); refresh(); }
-      });
 
       linkBtn.addEventListener('click', async () => {
         const link = askLink(m.link || '');
@@ -720,7 +701,7 @@ function renderMaterials(user, all) {
         }
       });
 
-      li.append(stBtn, input, linkA, linkBtn, del);
+      li.append(input, linkA, linkBtn, del);
       ol.appendChild(li);
     };
 

@@ -22,8 +22,9 @@ A small web app where two people (**Esha** and **Fahim**) track their BCS (Bangl
    - The list and the table share the same status: changing colour in one place changes it in the other.
 3. **Study materials** (tab `📚 ম্যাটেরিয়াল`)
    - One card per subject listing that person's materials (books, PDFs, videos, notes), each with an optional http(s) link (🔗 opens it in a new tab).
-   - Each material is red (`pending`, বাকি) or green (`done`, শেষ); ✓/✗ button toggles. Add (name + optional link), rename, change/remove link (prompt), delete.
+   - **Simple list — no colours / done status** (the user asked for this). Add (name + optional link), rename, change/remove link (prompt), delete. Card badge = count.
    - Independent from the weekly table (not auto-filled).
+   - The `Material.status` field still exists in the model/API but the UI does not use it.
 4. **Two people**: Esha (teal accent) and Fahim (indigo accent). Each has separate table entries and topic list. Last selected person and tab are remembered in `localStorage`.
 
 ## Tech stack and files
