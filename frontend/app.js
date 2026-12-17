@@ -25,8 +25,18 @@ function rangeText(start) {
 }
 function shortDate(iso) {
   if (!iso) return '';
-  const [y, m, d] = iso.split('-').map(Number);
+  const [, m, d] = iso.split('-').map(Number);
   return `${bn(d)} ${BN_MONTHS[m - 1]}`;
+}
+
+// Same rule as the server: one topic per line or comma.
+function splitTopics(text) {
+  return [...new Set(
+    String(text || '')
+      .split(/[\n,;]+/)
+      .map((t) => t.trim().replace(/\s+/g, ' '))
+      .filter((t) => t && t.length <= 200)
+  )];
 }
 
 // ===================== state =====================
@@ -42,11 +52,13 @@ let currentUser = localStorage.getItem('bcs-user') || '';
 let view = localStorage.getItem('bcs-view') === 'topics' ? 'topics' : 'week';
 let weekStart = startOfWeek(new Date());
 
-const cache = new Map();   // "user|weekISO" -> Map("date|subject" -> topic)
-const timers = new Map();  // "user|date|subject" -> { timer, topic }
+const cache = new Map();       // "user|weekISO" -> Map("date|subject" -> cell text)
+const topicStore = new Map();  // user -> Map("subject|name" -> topic {_id, name, subject, date, status})
+const timers = new Map();      // "user|date|subject" -> { timer, topic }
+let cellRenderers = [];        // repaint functions for the cells on screen
 let inflight = 0;
 let failed = false;
-let busy = false;          // page animation running
+let busy = false;              // page animation running
 
 // ===================== API =====================
 async function api(url, options) {
@@ -75,6 +87,27 @@ async function fetchWeek(user, start) {
   return map;
 }
 
+async function loadTopicStore(user) {
+  const list = await api(`/api/topics?user=${encodeURIComponent(user)}`);
+  const store = new Map(list.map((t) => [`${t.subject}|${t.name}`, t]));
+  topicStore.set(user, store);
+  return store;
+}
+const ensureTopicStore = (user) =>
+  topicStore.has(user) ? Promise.resolve(topicStore.get(user)) : loadTopicStore(user);
+
+function mergeTopics(user, topics) {
+  const store = topicStore.get(user);
+  if (!store || !topics) return;
+  for (const t of topics) {
+    const k = `${t.subject}|${t.name}`;
+    if (store.has(k)) Object.assign(store.get(k), t);
+    else store.set(k, t);
+  }
+}
+
+const statusOf = (t) => (t ? t.status || 'pending' : 'unknown');
+
 function setStatus(text, cls = '') {
   statusEl.textContent = text;
   statusEl.className = 'status ' + cls;
@@ -98,11 +131,45 @@ async function track(promise) {
   }
 }
 
+// ---------- red / green ----------
+async function toggleTopic(user, subject, name, date) {
+  const store = topicStore.get(user);
+  if (!store) return;
+  const k = `${subject}|${name}`;
+  const t = store.get(k);
+  if (t) {
+    const old = statusOf(t);
+    t.status = old === 'done' ? 'pending' : 'done';
+    repaintAll();
+    try {
+      await track(api(`/api/topics/${t._id}`, jsonOpts('PATCH', { status: t.status })));
+    } catch (err) {
+      t.status = old;
+      repaintAll();
+    }
+  } else {
+    // Topic was removed from the list earlier: add it back, marked done.
+    try {
+      const created = await track(api('/api/topics', jsonOpts('POST', { user, subject, name, date, status: 'done' })));
+      store.set(k, created);
+    } catch (err) {
+      if (err.status === 409) await loadTopicStore(user);
+    }
+    repaintAll();
+  }
+}
+
+function repaintAll() {
+  cellRenderers.forEach((fn) => fn());
+  updateCount();
+}
+
 // ---------- saving table cells ----------
 function saveCell(fullKey, topic, final, keepalive = false) {
   const [user, date, subject] = fullKey.split('|');
   return track(api('/api/entry', jsonOpts('PUT', { user, date, subject, topic, final }, { keepalive })))
-    .catch((err) => console.error(err));
+    .then((res) => { mergeTopics(user, res.topics); return res; })
+    .catch((err) => { console.error(err); return null; });
 }
 
 function scheduleSave(fullKey, topic) {
@@ -111,11 +178,12 @@ function scheduleSave(fullKey, topic) {
   timers.set(fullKey, { timer, topic });
 }
 
-// Called when leaving a cell: save now and add its topics to the completed list.
+// Called when leaving a cell: save now and add its topics to the list.
 function finishCell(fullKey, topic, changedSinceFocus) {
   const pending = timers.get(fullKey);
   if (pending) { clearTimeout(pending.timer); timers.delete(fullKey); }
-  if (pending || changedSinceFocus) saveCell(fullKey, topic, true);
+  if (pending || changedSinceFocus) return saveCell(fullKey, topic, true);
+  return Promise.resolve(null);
 }
 
 function flushAll(keepalive = false) {
@@ -134,9 +202,21 @@ function autosize(el) {
   el.style.height = el.scrollHeight + 'px';
 }
 
-function updateCount(map) {
-  const n = [...map.values()].filter(Boolean).length;
-  $('week-count').textContent = n ? `এই সপ্তাহে ${bn(n)}টি ঘর পূরণ` : 'এই সপ্তাহে এখনো কিছু লেখা হয়নি';
+let currentWeekMap = null;
+function updateCount() {
+  if (!currentWeekMap) return;
+  const store = topicStore.get(currentUser);
+  let total = 0, done = 0;
+  for (const [key, text] of currentWeekMap) {
+    const subject = key.split('|')[1];
+    for (const name of splitTopics(text)) {
+      total++;
+      if (statusOf(store?.get(`${subject}|${name}`)) === 'done') done++;
+    }
+  }
+  $('week-count').textContent = total
+    ? `এই সপ্তাহে ${bn(total)}টি টপিক · ${bn(done)}টি সম্পন্ন`
+    : 'এই সপ্তাহে এখনো কিছু লেখা হয়নি';
 }
 
 function showMessage(target, text, isError = false) {
@@ -153,9 +233,91 @@ function groupClass(s) {
   return '';
 }
 
+function makeCell(td, user, s, dISO, dayIndex, map) {
+  const key = `${dISO}|${s.id}`;
+  const fullKey = `${user}|${key}`;
+
+  const chips = document.createElement('div');
+  chips.className = 'chips';
+
+  const editBtn = document.createElement('button');
+  editBtn.className = 'edit-btn';
+  editBtn.title = 'লিখুন / সম্পাদনা';
+  editBtn.textContent = '✎';
+
+  const ta = document.createElement('textarea');
+  ta.rows = 1;
+  ta.hidden = true;
+  ta.setAttribute('aria-label', `${s.name} – ${BN_DAYS[dayIndex]}`);
+
+  const renderChips = () => {
+    chips.innerHTML = '';
+    const names = splitTopics(map.get(key));
+    if (!names.length) {
+      const ph = document.createElement('span');
+      ph.className = 'placeholder';
+      ph.textContent = '+';
+      chips.appendChild(ph);
+      return;
+    }
+    const store = topicStore.get(user);
+    for (const name of names) {
+      const st = statusOf(store?.get(`${s.id}|${name}`));
+      const chip = document.createElement('button');
+      chip.className = 'chip ' + st;
+      chip.textContent = name;
+      chip.title = st === 'done' ? 'সম্পন্ন — ট্যাপ করে "বাকি" করুন' : 'বাকি — ট্যাপ করে "সম্পন্ন" করুন';
+      chip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleTopic(user, s.id, name, dISO);
+      });
+      chips.appendChild(chip);
+    }
+  };
+
+  let valueAtFocus = '';
+  const startEdit = () => {
+    if (td.classList.contains('editing')) return;
+    td.classList.add('editing');
+    ta.value = map.get(key) || '';
+    ta.hidden = false;
+    autosize(ta);
+    ta.focus();
+    valueAtFocus = ta.value;
+  };
+
+  ta.addEventListener('input', () => {
+    autosize(ta);
+    const v = ta.value;
+    if (v.trim()) map.set(key, v); else map.delete(key);
+    updateCount();
+    scheduleSave(fullKey, v);
+  });
+  ta.addEventListener('blur', async () => {
+    td.classList.remove('editing');
+    ta.hidden = true;
+    renderChips();
+    await finishCell(fullKey, ta.value, ta.value !== valueAtFocus);
+    repaintAll();
+  });
+  ta.addEventListener('keydown', (e) => { if (e.key === 'Escape') ta.blur(); });
+
+  td.addEventListener('click', (e) => {
+    if (e.target.closest('.chip')) return;
+    startEdit();
+  });
+  editBtn.addEventListener('click', (e) => { e.stopPropagation(); startEdit(); });
+
+  td.append(chips, editBtn, ta);
+  renderChips();
+  cellRenderers.push(renderChips);
+}
+
 function renderTable(user, start, map) {
   const todayISO = toISO(new Date());
   const days = [...Array(7)].map((_, i) => addDays(start, i));
+  cellRenderers = [];
+  currentWeekMap = map;
 
   const table = document.createElement('table');
   const colgroup = document.createElement('colgroup');
@@ -182,46 +344,21 @@ function renderTable(user, start, map) {
   for (const s of subjects) {
     const tr = tbody.insertRow();
     tr.className = groupClass(s);
-
     const th = document.createElement('th');
     th.textContent = s.name;
     tr.appendChild(th);
 
     days.forEach((d, i) => {
       const dISO = toISO(d);
-      const key = `${dISO}|${s.id}`;
-      const fullKey = `${user}|${key}`;
       const td = tr.insertCell();
       if (dISO === todayISO) td.classList.add('today');
-
-      const ta = document.createElement('textarea');
-      ta.rows = 1;
-      ta.placeholder = '+';
-      ta.value = map.get(key) || '';
-      ta.setAttribute('aria-label', `${s.name} – ${BN_DAYS[i]}`);
-      td.classList.toggle('filled', !!ta.value.trim());
-
-      let valueAtFocus = ta.value;
-      ta.addEventListener('focus', () => { valueAtFocus = ta.value; });
-      ta.addEventListener('input', () => {
-        autosize(ta);
-        const v = ta.value;
-        if (v.trim()) map.set(key, v); else map.delete(key);
-        td.classList.toggle('filled', !!v.trim());
-        updateCount(map);
-        scheduleSave(fullKey, v);
-      });
-      ta.addEventListener('blur', () => finishCell(fullKey, ta.value, ta.value !== valueAtFocus));
-
-      td.addEventListener('click', (e) => { if (e.target === td) ta.focus(); });
-      td.appendChild(ta);
+      makeCell(td, user, s, dISO, i, map);
     });
   }
 
   page.innerHTML = '';
   page.appendChild(table);
-  page.querySelectorAll('textarea').forEach(autosize);
-  updateCount(map);
+  updateCount();
 }
 
 let loadToken = 0;
@@ -231,9 +368,10 @@ async function loadWeek() {
   const token = ++loadToken;
   $('range-text').textContent = rangeText(start);
   $('week-count').textContent = '';
-  if (!cache.has(`${user}|${toISO(start)}`)) showMessage(page, 'লোড হচ্ছে…');
+  currentWeekMap = null;
+  if (!cache.has(`${user}|${toISO(start)}`) || !topicStore.has(user)) showMessage(page, 'লোড হচ্ছে…');
   try {
-    const map = await fetchWeek(user, start);
+    const [map] = await Promise.all([fetchWeek(user, start), ensureTopicStore(user)]);
     if (token !== loadToken) return;      // user already moved on
     renderTable(user, start, map);
     // warm up neighbours so swiping feels instant
@@ -246,34 +384,40 @@ async function loadWeek() {
   }
 }
 
-// ===================== completed topics =====================
+// ===================== topic list =====================
 let topicsToken = 0;
 async function loadTopics() {
   const user = currentUser;
   const token = ++topicsToken;
   showMessage(topicsView, 'লোড হচ্ছে…');
   try {
-    const topics = await api(`/api/topics?user=${encodeURIComponent(user)}`);
+    const store = await loadTopicStore(user);
     if (token !== topicsToken) return;
-    renderTopics(user, topics);
+    renderTopics(user, store);
   } catch (err) {
     if (token !== topicsToken) return;
     showMessage(topicsView, 'টপিক তালিকা লোড করা যায়নি। (' + err.message + ')', true);
   }
 }
 
-function renderTopics(user, topics) {
+function renderTopics(user, store) {
   const bySubject = new Map(subjects.map((s) => [s.id, []]));
-  for (const t of topics) bySubject.get(t.subject)?.push(t);
+  const sorted = [...store.values()].sort((a, b) =>
+    (a.date || '').localeCompare(b.date || '') || (a.createdAt || '').localeCompare(b.createdAt || ''));
+  for (const t of sorted) bySubject.get(t.subject)?.push(t);
 
   topicsView.innerHTML = '';
   const summary = document.createElement('p');
   summary.className = 'topics-summary';
   topicsView.appendChild(summary);
   const updateSummary = () => {
-    const total = [...bySubject.values()].reduce((n, list) => n + list.length, 0);
+    const all = [...store.values()];
+    const done = all.filter((t) => statusOf(t) === 'done').length;
     const name = users.find((u) => u.id === user)?.name || user;
-    summary.innerHTML = `${name} — মোট <b>${bn(total)}</b>টি টপিক সম্পন্ন`;
+    summary.innerHTML =
+      `${name} — মোট <b>${bn(all.length)}</b>টি টপিক · ` +
+      `<span class="sum-done">✓ ${bn(done)}টি সম্পন্ন</span> · ` +
+      `<span class="sum-pending">✗ ${bn(all.length - done)}টি বাকি</span>`;
   };
   updateSummary();
 
@@ -299,7 +443,8 @@ function renderTopics(user, topics) {
     empty.textContent = 'এখনো কোনো টপিক নেই';
 
     const refresh = () => {
-      badge.textContent = `${bn(list.length)}টি`;
+      const done = list.filter((t) => statusOf(t) === 'done').length;
+      badge.textContent = `${bn(done)}/${bn(list.length)} সম্পন্ন`;
       badge.className = 'badge' + (list.length ? '' : ' zero');
       empty.hidden = list.length > 0;
       updateSummary();
@@ -307,6 +452,8 @@ function renderTopics(user, topics) {
 
     const addItem = (t) => {
       const li = document.createElement('li');
+      const stBtn = document.createElement('button');
+      stBtn.className = 'st';
       const input = document.createElement('input');
       input.value = t.name;
       input.maxLength = 200;
@@ -319,10 +466,31 @@ function renderTopics(user, topics) {
       del.title = 'মুছে ফেলুন';
       del.textContent = '×';
 
+      const paint = () => {
+        const st = statusOf(t);
+        li.className = st;
+        stBtn.textContent = st === 'done' ? '✓' : '✗';
+        stBtn.title = st === 'done' ? 'সম্পন্ন — ক্লিক করে "বাকি" করুন' : 'বাকি — ক্লিক করে "সম্পন্ন" করুন';
+      };
+      paint();
+
+      stBtn.addEventListener('click', async () => {
+        const old = statusOf(t);
+        t.status = old === 'done' ? 'pending' : 'done';
+        paint(); refresh();
+        try {
+          await track(api(`/api/topics/${t._id}`, jsonOpts('PATCH', { status: t.status })));
+        } catch (err) {
+          t.status = old;
+          paint(); refresh();
+        }
+      });
+
       const remove = async () => {
         try {
           await track(api(`/api/topics/${t._id}`, { method: 'DELETE' }));
           list.splice(list.indexOf(t), 1);
+          store.delete(`${t.subject}|${t.name}`);
           li.remove();
           refresh();
         } catch (err) { console.error(err); }
@@ -345,7 +513,9 @@ function renderTopics(user, topics) {
         }
         try {
           await track(api(`/api/topics/${t._id}`, jsonOpts('PATCH', { name })));
+          store.delete(`${t.subject}|${t.name}`);
           t.name = name;
+          store.set(`${t.subject}|${t.name}`, t);
           input.value = name;
         } catch (err) {
           if (err.status === 409) alert('এই টপিক আগেই তালিকায় আছে।');
@@ -353,7 +523,7 @@ function renderTopics(user, topics) {
         }
       });
 
-      li.append(input, when, del);
+      li.append(stBtn, input, when, del);
       ol.appendChild(li);
     };
 
@@ -370,6 +540,7 @@ function renderTopics(user, topics) {
       try {
         const t = await track(api('/api/topics', jsonOpts('POST', { user, subject: s.id, name })));
         list.push(t);
+        store.set(`${t.subject}|${t.name}`, t);
         addItem(t);
         add.value = '';
         refresh();
@@ -400,9 +571,13 @@ function renderUserSwitch() {
   }
 }
 
+function blurActive() {
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+}
+
 function switchUser(id) {
   if (id === currentUser) return;
-  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  blurActive();
   flushAll();
   currentUser = id;
   localStorage.setItem('bcs-user', id);
@@ -412,7 +587,7 @@ function switchUser(id) {
 }
 
 function setView(v) {
-  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  blurActive();
   flushAll();
   view = v;
   localStorage.setItem('bcs-view', v);
@@ -423,11 +598,8 @@ function showView() {
   document.body.classList.toggle('view-topics', view === 'topics');
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === view));
   topicsView.hidden = view !== 'topics';
-  if (view === 'topics') {
-    loadTopics();
-  } else {
-    loadWeek();
-  }
+  if (view === 'topics') loadTopics();
+  else loadWeek();
 }
 
 document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => setView(t.dataset.view)));

@@ -31,13 +31,16 @@
 
   <nav class="tabs" role="tablist">
     <button data-view="week" class="tab active">📅 সাপ্তাহিক টেবিল</button>
-    <button data-view="topics" class="tab">✅ সম্পন্ন টপিক</button>
+    <button data-view="topics" class="tab">📋 টপিক তালিকা</button>
   </nav>
 
   <main id="viewport" class="viewport week-only">
     <div id="page" class="page"></div>
   </main>
-  <p class="hint muted week-only">ডানে/বামে সোয়াইপ করুন অথবা ← → কী চাপুন সপ্তাহ পরিবর্তন করতে · একাধিক টপিক কমা বা নতুন লাইনে লিখুন</p>
+  <p class="hint muted week-only">
+    টপিকে ট্যাপ করে রং বদলান: <span class="chip done">সম্পন্ন</span> <span class="chip pending">বাকি</span><br />
+    ঘরের ফাঁকা জায়গায় বা ✎ চাপলে লিখতে পারবেন · একাধিক টপিক কমা বা নতুন লাইনে · ডানে/বামে সোয়াইপ করে সপ্তাহ বদলান
+  </p>
 
   <section id="topics-view" class="topics-view" hidden></section>
 

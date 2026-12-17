@@ -8,6 +8,7 @@ const topicSchema = new mongoose.Schema(
     subject: { type: String, required: true },
     name:    { type: String, required: true, maxlength: 200 },
     date:    { type: String, match: /^\d{4}-\d{2}-\d{2}$/ }, // first studied
+    status:  { type: String, enum: ['done', 'pending'], default: 'pending' }, // green / red
   },
   { timestamps: true }
 );

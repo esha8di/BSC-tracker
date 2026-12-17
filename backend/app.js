@@ -98,8 +98,15 @@ app.put('/api/entry', async (req, res, next) => {
       return res.json({ ok: true, deleted: true });
     }
     await Entry.updateOne({ user, date, subject }, { $set: { topic } }, { upsert: true, runValidators: true });
-    if (final) await addTopicsToList(user, subject, date, topic);
-    res.json({ ok: true });
+    if (!final) return res.json({ ok: true });
+
+    // Add the cell's topics to the list and send them back (with their colours).
+    await addTopicsToList(user, subject, date, topic);
+    const topics = await Topic.find(
+      { user, subject, name: { $in: splitTopics(topic) } },
+      { user: 0, __v: 0, updatedAt: 0 }
+    ).lean();
+    res.json({ ok: true, topics });
   } catch (err) {
     next(err);
   }
@@ -121,17 +128,22 @@ app.get('/api/topics', async (req, res, next) => {
   }
 });
 
-// POST /api/topics  { user, subject, name }  -> add a topic by hand
+const STATUSES = new Set(['done', 'pending']);
+
+// POST /api/topics  { user, subject, name, status?, date? }  -> add a topic
 app.post('/api/topics', async (req, res, next) => {
   try {
     const { user, subject } = req.body || {};
     const name = String(req.body?.name ?? '').trim().replace(/\s+/g, ' ');
+    const status = req.body?.status ?? 'pending';
     if (!USER_IDS.has(user)) return badRequest(res, 'Unknown user');
     if (!SUBJECT_IDS.has(subject)) return badRequest(res, 'Unknown subject');
     if (!name || name.length > 200) return badRequest(res, 'Invalid name');
+    if (!STATUSES.has(status)) return badRequest(res, 'Invalid status');
     const now = new Date();
     const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const topic = await Topic.create({ user, subject, name, date: today });
+    const date = DATE_RE.test(req.body?.date || '') ? req.body.date : today;
+    const topic = await Topic.create({ user, subject, name, date, status });
     res.status(201).json(topic);
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ error: 'Topic already in list' });
@@ -139,13 +151,22 @@ app.post('/api/topics', async (req, res, next) => {
   }
 });
 
-// PATCH /api/topics/:id  { name }  -> rename
+// PATCH /api/topics/:id  { name?, status? }  -> rename and/or change colour
 app.patch('/api/topics/:id', async (req, res, next) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return badRequest(res, 'Invalid id');
-    const name = String(req.body?.name ?? '').trim().replace(/\s+/g, ' ');
-    if (!name || name.length > 200) return badRequest(res, 'Invalid name');
-    const topic = await Topic.findByIdAndUpdate(req.params.id, { $set: { name } }, { new: true });
+    const update = {};
+    if (req.body?.name !== undefined) {
+      const name = String(req.body.name).trim().replace(/\s+/g, ' ');
+      if (!name || name.length > 200) return badRequest(res, 'Invalid name');
+      update.name = name;
+    }
+    if (req.body?.status !== undefined) {
+      if (!STATUSES.has(req.body.status)) return badRequest(res, 'Invalid status');
+      update.status = req.body.status;
+    }
+    if (!Object.keys(update).length) return badRequest(res, 'Nothing to change');
+    const topic = await Topic.findByIdAndUpdate(req.params.id, { $set: update }, { new: true });
     if (!topic) return res.status(404).json({ error: 'Not found' });
     res.json(topic);
   } catch (err) {
