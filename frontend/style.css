@@ -311,22 +311,17 @@ body.view-list .week-only { display: none !important; }
 .card li.pending .st { background: #fff; border-color: var(--pend-line); color: #dc2626; }
 .card ol { display: flex; flex-direction: column; gap: 3px; padding: 6px 6px; }
 .card li { border-radius: 8px; }
-/* materials: link buttons */
-.card li .link-a, .card li .link-btn {
-  flex: none;
-  border: none;
-  background: transparent;
-  font-size: 15px;
-  line-height: 1;
-  padding: 3px 4px;
-  border-radius: 4px;
-  text-decoration: none;
-  color: var(--accent);
+/* materials: plain text or clickable link */
+.card li .mat-text, .card li .mat-link {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  padding: 4px 6px;
+  overflow-wrap: anywhere;
+  color: var(--ink);
 }
-.card li .link-btn { color: #9aa4ae; font-size: 13px; }
-.card li .link-a:hover, .card li .link-btn:hover { background: rgba(0, 0, 0, 0.06); }
-.add-row { display: flex; flex-direction: column; gap: 6px; margin: auto 10px 10px; }
-.add-row .add { margin: 0; }
+.card li .mat-link { color: var(--accent); text-decoration: none; border-radius: 6px; }
+.card li .mat-link:hover { text-decoration: underline; background: rgba(0, 0, 0, 0.04); }
 .sum-done { color: var(--done-ink); font-weight: 600; }
 .sum-pending { color: var(--pend-ink); font-weight: 600; }
 .card li input {

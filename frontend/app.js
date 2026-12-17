@@ -574,18 +574,6 @@ async function loadMaterials() {
   }
 }
 
-// Ask for a link; returns the cleaned link, '' to remove, or null if cancelled / invalid.
-function askLink(current = '') {
-  const v = prompt('লিংক দিন (https://… ) — মুছতে ফাঁকা রাখুন:', current);
-  if (v === null) return null;
-  const link = v.trim();
-  if (link && !/^https?:\/\/\S+$/i.test(link)) {
-    alert('লিংক অবশ্যই http:// বা https:// দিয়ে শুরু হতে হবে।');
-    return null;
-  }
-  return link;
-}
-
 function renderMaterials(user, all) {
   const bySubject = new Map(subjects.map((s) => [s.id, []]));
   for (const m of all) bySubject.get(m.subject)?.push(m);
@@ -629,44 +617,27 @@ function renderMaterials(user, all) {
       updateSummary();
     };
 
-    const patch = (m, data) => track(api(`/api/materials/${m._id}`, jsonOpts('PATCH', data)));
-
     const addItem = (m) => {
       const li = document.createElement('li');
-      const input = document.createElement('input');
-      input.value = m.name;
-      input.maxLength = 200;
-      input.setAttribute('aria-label', 'ম্যাটেরিয়ালের নাম');
-      const linkA = document.createElement('a');
-      linkA.className = 'link-a';
-      linkA.target = '_blank';
-      linkA.rel = 'noopener noreferrer';
-      linkA.textContent = '🔗';
-      linkA.title = 'লিংক খুলুন';
-      const linkBtn = document.createElement('button');
-      linkBtn.className = 'link-btn';
+      // a link opens in a new tab; plain text is just shown
+      let label;
+      if (m.link) {
+        label = document.createElement('a');
+        label.className = 'mat-link';
+        label.href = m.link;
+        label.target = '_blank';
+        label.rel = 'noopener noreferrer';
+        label.title = m.link;
+        label.textContent = '🔗 ' + m.name;
+      } else {
+        label = document.createElement('span');
+        label.className = 'mat-text';
+        label.textContent = m.name;
+      }
       const del = document.createElement('button');
       del.className = 'del';
       del.title = 'মুছে ফেলুন';
       del.textContent = '×';
-
-      const paint = () => {
-        linkA.hidden = !m.link;
-        if (m.link) linkA.href = m.link; else linkA.removeAttribute('href');
-        linkBtn.textContent = m.link ? '✎' : '+🔗';
-        linkBtn.title = m.link ? 'লিংক বদলান' : 'লিংক যোগ করুন';
-      };
-      paint();
-
-      linkBtn.addEventListener('click', async () => {
-        const link = askLink(m.link || '');
-        if (link === null || link === (m.link || '')) return;
-        const old = m.link;
-        m.link = link;
-        paint();
-        try { await patch(m, { link }); }
-        catch (err) { m.link = old; paint(); alert('লিংক সংরক্ষণ করা যায়নি।'); }
-      });
 
       const remove = async () => {
         try {
@@ -680,61 +651,29 @@ function renderMaterials(user, all) {
         if (confirm(`"${m.name}" মুছে ফেলবেন?`)) remove();
       });
 
-      input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') input.blur();
-        if (e.key === 'Escape') { input.value = m.name; input.blur(); }
-      });
-      input.addEventListener('change', async () => {
-        const name = input.value.trim().replace(/\s+/g, ' ');
-        if (name === m.name) { input.value = m.name; return; }
-        if (!name) {
-          if (confirm(`"${m.name}" মুছে ফেলবেন?`)) remove();
-          else input.value = m.name;
-          return;
-        }
-        try {
-          await patch(m, { name });
-          m.name = name;
-          input.value = name;
-        } catch (err) {
-          input.value = m.name;
-        }
-      });
-
-      li.append(input, linkA, linkBtn, del);
+      li.append(label, del);
       ol.appendChild(li);
     };
 
     list.forEach(addItem);
 
-    // add new: name + optional link
-    const addRow = document.createElement('div');
-    addRow.className = 'add-row';
+    // add new: one box — a http(s) link becomes clickable, anything else is plain text
     const addName = document.createElement('input');
     addName.className = 'add';
-    addName.placeholder = '+ নতুন ম্যাটেরিয়াল (বই, PDF, ভিডিও…)';
-    addName.maxLength = 200;
-    const addLink = document.createElement('input');
-    addLink.className = 'add';
-    addLink.type = 'url';
-    addLink.placeholder = '🔗 লিংক (ঐচ্ছিক) — তারপর Enter';
-    addLink.maxLength = 500;
-    addRow.append(addName, addLink);
+    addName.placeholder = '+ নতুন ম্যাটেরিয়াল বা লিংক — তারপর Enter';
+    addName.maxLength = 500;
 
     const submit = async () => {
-      const name = addName.value.trim().replace(/\s+/g, ' ');
-      const link = addLink.value.trim();
-      if (!name) { addName.focus(); return; }
-      if (link && !/^https?:\/\/\S+$/i.test(link)) {
-        alert('লিংক অবশ্যই http:// বা https:// দিয়ে শুরু হতে হবে।');
-        return;
-      }
+      const text = addName.value.trim().replace(/\s+/g, ' ');
+      if (!text) return;
+      const isLink = /^https?:\/\/\S+$/i.test(text);
+      const link = isLink ? text : '';
+      const name = text.slice(0, 200);
       try {
         const m = await track(api('/api/materials', jsonOpts('POST', { user, subject: s.id, name, link })));
         list.push(m);
         addItem(m);
         addName.value = '';
-        addLink.value = '';
         refresh();
         ol.scrollTop = ol.scrollHeight;
         addName.focus();
@@ -743,9 +682,8 @@ function renderMaterials(user, all) {
       }
     };
     addName.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
-    addLink.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
 
-    card.append(head, ol, empty, addRow);
+    card.append(head, ol, empty, addName);
     grid.appendChild(card);
     refresh();
   }
