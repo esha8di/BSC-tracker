@@ -359,6 +359,45 @@ body.view-list .week-only { display: none !important; }
 }
 .card .add:focus { outline: none; border-color: var(--accent); border-style: solid; background: #fff; }
 
+/* materials: left sidebar of subjects + selected subject on the right */
+.mat-layout { display: flex; gap: 14px; align-items: flex-start; max-width: 1100px; margin: 0 auto; }
+.mat-side {
+  flex: none;
+  width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 6px;
+  position: sticky;
+  top: 10px;
+  max-height: calc(100vh - 20px);
+  overflow-y: auto;
+}
+.mat-side-btn {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  font: inherit;
+  font-size: 14px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+.mat-side-btn.g-bangla  { background: var(--bangla); }
+.mat-side-btn.g-english { background: var(--english); }
+.mat-side-btn:hover { filter: brightness(0.97); }
+.mat-side-btn.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.mat-main { flex: 1; min-width: 0; }
+.mat-main .card ol { max-height: none; }
+
 /* ---------- phones ---------- */
 @media (max-width: 760px) {
   body { font-size: 13px; }
@@ -380,4 +419,7 @@ body.view-list .week-only { display: none !important; }
   .brand { justify-content: center; }
   .tab { padding: 6px 12px; font-size: 13px; }
   .topics-view { padding: 10px 8px 24px; }
+  .mat-layout { flex-direction: column; align-items: stretch; gap: 8px; }
+  .mat-side { width: auto; flex-direction: row; overflow-x: auto; position: static; max-height: none; padding: 4px; }
+  .mat-side-btn { flex: none; white-space: nowrap; font-size: 13px; padding: 6px 8px; }
 }

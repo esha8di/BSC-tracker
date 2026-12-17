@@ -21,7 +21,7 @@ A small web app where two people (**Esha** and **Fahim**) track their BCS (Bangl
    - Filled automatically from the weekly table (when a cell is left), and editable: rename, delete (×), add new, toggle status (✓/✗ button).
    - The list and the table share the same status: changing colour in one place changes it in the other.
 3. **Study materials** (tab `📚 ম্যাটেরিয়াল`)
-   - One card per subject listing that person's materials (books, PDFs, videos, notes, or links).
+   - Left sidebar lists the subjects (with counts); the selected subject's card is shown on the right (selection remembered in `localStorage` key `bcs-mat-subject`). On phones the sidebar becomes a horizontal strip on top.
    - **Simple list — no colours / done status** (the user asked for this). **One add box only**: if the text is an http(s) URL it is saved with `link` = that URL and shown as a clickable link (opens new tab); otherwise it is plain text. Items can only be deleted (×) — no rename / link editing. Card badge = count.
    - Independent from the weekly table (not auto-filled).
    - The `Material.status` field still exists in the model/API but the UI does not use it.

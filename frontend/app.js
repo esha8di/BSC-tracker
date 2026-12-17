@@ -448,6 +448,8 @@ function renderTopics(user, store) {
       const done = list.filter((t) => statusOf(t) === 'done').length;
       badge.textContent = `${bn(done)}/${bn(list.length)} সম্পন্ন`;
       badge.className = 'badge' + (list.length ? '' : ' zero');
+      sideCount.textContent = bn(list.length);
+      sideCount.className = 'badge' + (list.length ? '' : ' zero');
       empty.hidden = list.length > 0;
       updateSummary();
     };
@@ -589,14 +591,44 @@ function renderMaterials(user, all) {
   };
   updateSummary();
 
-  const grid = document.createElement('div');
-  grid.className = 'topic-grid';
-  materialsView.appendChild(grid);
+  // left sidebar of subjects; the right side shows the selected subject's card
+  const layout = document.createElement('div');
+  layout.className = 'mat-layout';
+  const side = document.createElement('nav');
+  side.className = 'mat-side';
+  const main = document.createElement('div');
+  main.className = 'mat-main';
+  layout.append(side, main);
+  materialsView.appendChild(layout);
+
+  const sideBtns = new Map();
+  const cards = new Map();
+  let selected = localStorage.getItem('bcs-mat-subject');
+  if (!bySubject.has(selected)) selected = subjects[0]?.id;
+  const select = (id) => {
+    selected = id;
+    localStorage.setItem('bcs-mat-subject', id);
+    for (const [sid, b] of sideBtns) b.classList.toggle('active', sid === id);
+    for (const [sid, c] of cards) c.hidden = sid !== id;
+    const b = sideBtns.get(id);
+    if (b && side.scrollWidth > side.clientWidth) side.scrollLeft = b.offsetLeft - side.offsetLeft - 20; // phone strip
+  };
 
   for (const s of subjects) {
     const list = bySubject.get(s.id);
     const card = document.createElement('div');
     card.className = 'card ' + groupClass(s);
+    cards.set(s.id, card);
+
+    const sideBtn = document.createElement('button');
+    sideBtn.className = 'mat-side-btn ' + groupClass(s);
+    const sideName = document.createElement('span');
+    sideName.textContent = s.name;
+    const sideCount = document.createElement('span');
+    sideBtn.append(sideName, sideCount);
+    sideBtn.addEventListener('click', () => select(s.id));
+    sideBtns.set(s.id, sideBtn);
+    side.appendChild(sideBtn);
 
     const head = document.createElement('div');
     head.className = 'card-head';
@@ -613,6 +645,8 @@ function renderMaterials(user, all) {
     const refresh = () => {
       badge.textContent = `${bn(list.length)}টি`;
       badge.className = 'badge' + (list.length ? '' : ' zero');
+      sideCount.textContent = bn(list.length);
+      sideCount.className = 'badge' + (list.length ? '' : ' zero');
       empty.hidden = list.length > 0;
       updateSummary();
     };
@@ -684,9 +718,10 @@ function renderMaterials(user, all) {
     addName.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
 
     card.append(head, ol, empty, addName);
-    grid.appendChild(card);
+    main.appendChild(card);
     refresh();
   }
+  select(selected);
 }
 
 // ===================== person + view switching =====================
