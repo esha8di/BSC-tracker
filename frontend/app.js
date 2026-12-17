@@ -45,11 +45,13 @@ const page = $('page');
 const viewport = $('viewport');
 const statusEl = $('status');
 const topicsView = $('topics-view');
+const materialsView = $('materials-view');
 
+const VIEWS = ['week', 'topics', 'materials'];
 let subjects = [];
 let users = [];
 let currentUser = localStorage.getItem('bcs-user') || '';
-let view = localStorage.getItem('bcs-view') === 'topics' ? 'topics' : 'week';
+let view = VIEWS.includes(localStorage.getItem('bcs-view')) ? localStorage.getItem('bcs-view') : 'week';
 let weekStart = startOfWeek(new Date());
 
 const cache = new Map();       // "user|weekISO" -> Map("date|subject" -> cell text)
@@ -556,6 +558,218 @@ function renderTopics(user, store) {
   }
 }
 
+// ===================== study materials =====================
+let materialsToken = 0;
+async function loadMaterials() {
+  const user = currentUser;
+  const token = ++materialsToken;
+  showMessage(materialsView, 'লোড হচ্ছে…');
+  try {
+    const list = await api(`/api/materials?user=${encodeURIComponent(user)}`);
+    if (token !== materialsToken) return;
+    renderMaterials(user, list);
+  } catch (err) {
+    if (token !== materialsToken) return;
+    showMessage(materialsView, 'ম্যাটেরিয়াল লোড করা যায়নি। (' + err.message + ')', true);
+  }
+}
+
+// Ask for a link; returns the cleaned link, '' to remove, or null if cancelled / invalid.
+function askLink(current = '') {
+  const v = prompt('লিংক দিন (https://… ) — মুছতে ফাঁকা রাখুন:', current);
+  if (v === null) return null;
+  const link = v.trim();
+  if (link && !/^https?:\/\/\S+$/i.test(link)) {
+    alert('লিংক অবশ্যই http:// বা https:// দিয়ে শুরু হতে হবে।');
+    return null;
+  }
+  return link;
+}
+
+function renderMaterials(user, all) {
+  const bySubject = new Map(subjects.map((s) => [s.id, []]));
+  for (const m of all) bySubject.get(m.subject)?.push(m);
+
+  materialsView.innerHTML = '';
+  const summary = document.createElement('p');
+  summary.className = 'topics-summary';
+  materialsView.appendChild(summary);
+  const updateSummary = () => {
+    const items = [...bySubject.values()].flat();
+    const done = items.filter((m) => statusOf(m) === 'done').length;
+    const name = users.find((u) => u.id === user)?.name || user;
+    summary.innerHTML =
+      `${name} — মোট <b>${bn(items.length)}</b>টি ম্যাটেরিয়াল · ` +
+      `<span class="sum-done">✓ ${bn(done)}টি শেষ</span> · ` +
+      `<span class="sum-pending">✗ ${bn(items.length - done)}টি বাকি</span>`;
+  };
+  updateSummary();
+
+  const grid = document.createElement('div');
+  grid.className = 'topic-grid';
+  materialsView.appendChild(grid);
+
+  for (const s of subjects) {
+    const list = bySubject.get(s.id);
+    const card = document.createElement('div');
+    card.className = 'card ' + groupClass(s);
+
+    const head = document.createElement('div');
+    head.className = 'card-head';
+    const title = document.createElement('span');
+    title.textContent = s.name;
+    const badge = document.createElement('span');
+    head.append(title, badge);
+
+    const ol = document.createElement('ol');
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = 'এখনো কোনো ম্যাটেরিয়াল নেই';
+
+    const refresh = () => {
+      const done = list.filter((m) => statusOf(m) === 'done').length;
+      badge.textContent = `${bn(done)}/${bn(list.length)} শেষ`;
+      badge.className = 'badge' + (list.length ? '' : ' zero');
+      empty.hidden = list.length > 0;
+      updateSummary();
+    };
+
+    const patch = (m, data) => track(api(`/api/materials/${m._id}`, jsonOpts('PATCH', data)));
+
+    const addItem = (m) => {
+      const li = document.createElement('li');
+      const stBtn = document.createElement('button');
+      stBtn.className = 'st';
+      const input = document.createElement('input');
+      input.value = m.name;
+      input.maxLength = 200;
+      input.setAttribute('aria-label', 'ম্যাটেরিয়ালের নাম');
+      const linkA = document.createElement('a');
+      linkA.className = 'link-a';
+      linkA.target = '_blank';
+      linkA.rel = 'noopener noreferrer';
+      linkA.textContent = '🔗';
+      linkA.title = 'লিংক খুলুন';
+      const linkBtn = document.createElement('button');
+      linkBtn.className = 'link-btn';
+      const del = document.createElement('button');
+      del.className = 'del';
+      del.title = 'মুছে ফেলুন';
+      del.textContent = '×';
+
+      const paint = () => {
+        const st = statusOf(m);
+        li.className = st;
+        stBtn.textContent = st === 'done' ? '✓' : '✗';
+        stBtn.title = st === 'done' ? 'শেষ — ক্লিক করে "বাকি" করুন' : 'বাকি — ক্লিক করে "শেষ" করুন';
+        linkA.hidden = !m.link;
+        if (m.link) linkA.href = m.link; else linkA.removeAttribute('href');
+        linkBtn.textContent = m.link ? '✎' : '+🔗';
+        linkBtn.title = m.link ? 'লিংক বদলান' : 'লিংক যোগ করুন';
+      };
+      paint();
+
+      stBtn.addEventListener('click', async () => {
+        const old = statusOf(m);
+        m.status = old === 'done' ? 'pending' : 'done';
+        paint(); refresh();
+        try { await patch(m, { status: m.status }); }
+        catch (err) { m.status = old; paint(); refresh(); }
+      });
+
+      linkBtn.addEventListener('click', async () => {
+        const link = askLink(m.link || '');
+        if (link === null || link === (m.link || '')) return;
+        const old = m.link;
+        m.link = link;
+        paint();
+        try { await patch(m, { link }); }
+        catch (err) { m.link = old; paint(); alert('লিংক সংরক্ষণ করা যায়নি।'); }
+      });
+
+      const remove = async () => {
+        try {
+          await track(api(`/api/materials/${m._id}`, { method: 'DELETE' }));
+          list.splice(list.indexOf(m), 1);
+          li.remove();
+          refresh();
+        } catch (err) { console.error(err); }
+      };
+      del.addEventListener('click', () => {
+        if (confirm(`"${m.name}" মুছে ফেলবেন?`)) remove();
+      });
+
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') input.blur();
+        if (e.key === 'Escape') { input.value = m.name; input.blur(); }
+      });
+      input.addEventListener('change', async () => {
+        const name = input.value.trim().replace(/\s+/g, ' ');
+        if (name === m.name) { input.value = m.name; return; }
+        if (!name) {
+          if (confirm(`"${m.name}" মুছে ফেলবেন?`)) remove();
+          else input.value = m.name;
+          return;
+        }
+        try {
+          await patch(m, { name });
+          m.name = name;
+          input.value = name;
+        } catch (err) {
+          input.value = m.name;
+        }
+      });
+
+      li.append(stBtn, input, linkA, linkBtn, del);
+      ol.appendChild(li);
+    };
+
+    list.forEach(addItem);
+
+    // add new: name + optional link
+    const addRow = document.createElement('div');
+    addRow.className = 'add-row';
+    const addName = document.createElement('input');
+    addName.className = 'add';
+    addName.placeholder = '+ নতুন ম্যাটেরিয়াল (বই, PDF, ভিডিও…)';
+    addName.maxLength = 200;
+    const addLink = document.createElement('input');
+    addLink.className = 'add';
+    addLink.type = 'url';
+    addLink.placeholder = '🔗 লিংক (ঐচ্ছিক) — তারপর Enter';
+    addLink.maxLength = 500;
+    addRow.append(addName, addLink);
+
+    const submit = async () => {
+      const name = addName.value.trim().replace(/\s+/g, ' ');
+      const link = addLink.value.trim();
+      if (!name) { addName.focus(); return; }
+      if (link && !/^https?:\/\/\S+$/i.test(link)) {
+        alert('লিংক অবশ্যই http:// বা https:// দিয়ে শুরু হতে হবে।');
+        return;
+      }
+      try {
+        const m = await track(api('/api/materials', jsonOpts('POST', { user, subject: s.id, name, link })));
+        list.push(m);
+        addItem(m);
+        addName.value = '';
+        addLink.value = '';
+        refresh();
+        ol.scrollTop = ol.scrollHeight;
+        addName.focus();
+      } catch (err) {
+        alert('যোগ করা যায়নি। (' + err.message + ')');
+      }
+    };
+    addName.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    addLink.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+
+    card.append(head, ol, empty, addRow);
+    grid.appendChild(card);
+    refresh();
+  }
+}
+
 // ===================== person + view switching =====================
 function renderUserSwitch() {
   const box = $('users');
@@ -595,10 +809,12 @@ function setView(v) {
 }
 
 function showView() {
-  document.body.classList.toggle('view-topics', view === 'topics');
+  document.body.classList.toggle('view-list', view !== 'week');
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === view));
   topicsView.hidden = view !== 'topics';
+  materialsView.hidden = view !== 'materials';
   if (view === 'topics') loadTopics();
+  else if (view === 'materials') loadMaterials();
   else loadWeek();
 }
 

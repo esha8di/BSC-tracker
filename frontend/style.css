@@ -230,6 +230,7 @@ body[data-user="fahim"] {
 .tabs {
   display: flex;
   justify-content: center;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 10px 12px 0;
 }
@@ -242,7 +243,7 @@ body[data-user="fahim"] {
   font-size: 14px;
 }
 .tab.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
-body.view-topics .week-only { display: none !important; }
+body.view-list .week-only { display: none !important; }
 
 /* ---------- completed topics ---------- */
 .topics-view { padding: 14px 12px 30px; }
@@ -310,6 +311,22 @@ body.view-topics .week-only { display: none !important; }
 .card li.pending .st { background: #fff; border-color: var(--pend-line); color: #dc2626; }
 .card ol { display: flex; flex-direction: column; gap: 3px; padding: 6px 6px; }
 .card li { border-radius: 8px; }
+/* materials: link buttons */
+.card li .link-a, .card li .link-btn {
+  flex: none;
+  border: none;
+  background: transparent;
+  font-size: 15px;
+  line-height: 1;
+  padding: 3px 4px;
+  border-radius: 4px;
+  text-decoration: none;
+  color: var(--accent);
+}
+.card li .link-btn { color: #9aa4ae; font-size: 13px; }
+.card li .link-a:hover, .card li .link-btn:hover { background: rgba(0, 0, 0, 0.06); }
+.add-row { display: flex; flex-direction: column; gap: 6px; margin: auto 10px 10px; }
+.add-row .add { margin: 0; }
 .sum-done { color: var(--done-ink); font-weight: 600; }
 .sum-pending { color: var(--pend-ink); font-weight: 600; }
 .card li input {

@@ -5,6 +5,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const Entry = require('./models/Entry');
 const Topic = require('./models/Topic');
+const Material = require('./models/Material');
 const subjects = require('./subjects');
 const users = require('./users');
 
@@ -186,6 +187,94 @@ app.delete('/api/topics/:id', async (req, res, next) => {
   }
 });
 
+// ---------- study materials ----------
+
+const cleanName = (v) => String(v ?? '').trim().replace(/\s+/g, ' ');
+// Empty string is fine; otherwise it must be an http(s) URL. Returns null if invalid.
+function cleanLink(v) {
+  const link = String(v ?? '').trim();
+  if (!link) return '';
+  if (link.length > 500) return null;
+  try {
+    const u = new URL(link);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? link : null;
+  } catch {
+    return null;
+  }
+}
+
+// GET /api/materials?user=esha
+app.get('/api/materials', async (req, res, next) => {
+  try {
+    const { user } = req.query;
+    if (!USER_IDS.has(user)) return badRequest(res, 'Unknown user');
+    const materials = await Material.find({ user }, { user: 0, __v: 0, updatedAt: 0 })
+      .sort({ createdAt: 1 })
+      .lean();
+    res.json(materials);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/materials  { user, subject, name, link?, status? }
+app.post('/api/materials', async (req, res, next) => {
+  try {
+    const { user, subject } = req.body || {};
+    const name = cleanName(req.body?.name);
+    const link = cleanLink(req.body?.link);
+    const status = req.body?.status ?? 'pending';
+    if (!USER_IDS.has(user)) return badRequest(res, 'Unknown user');
+    if (!SUBJECT_IDS.has(subject)) return badRequest(res, 'Unknown subject');
+    if (!name || name.length > 200) return badRequest(res, 'Invalid name');
+    if (link === null) return badRequest(res, 'Invalid link');
+    if (!STATUSES.has(status)) return badRequest(res, 'Invalid status');
+    const material = await Material.create({ user, subject, name, link, status });
+    res.status(201).json(material);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/materials/:id  { name?, link?, status? }
+app.patch('/api/materials/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return badRequest(res, 'Invalid id');
+    const update = {};
+    if (req.body?.name !== undefined) {
+      const name = cleanName(req.body.name);
+      if (!name || name.length > 200) return badRequest(res, 'Invalid name');
+      update.name = name;
+    }
+    if (req.body?.link !== undefined) {
+      const link = cleanLink(req.body.link);
+      if (link === null) return badRequest(res, 'Invalid link');
+      update.link = link;
+    }
+    if (req.body?.status !== undefined) {
+      if (!STATUSES.has(req.body.status)) return badRequest(res, 'Invalid status');
+      update.status = req.body.status;
+    }
+    if (!Object.keys(update).length) return badRequest(res, 'Nothing to change');
+    const material = await Material.findByIdAndUpdate(req.params.id, { $set: update }, { new: true });
+    if (!material) return res.status(404).json({ error: 'Not found' });
+    res.json(material);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/materials/:id
+app.delete('/api/materials/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return badRequest(res, 'Invalid id');
+    await Material.deleteOne({ _id: req.params.id });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.use((err, req, res, next) => {
   console.error(err);
   res.status(500).json({ error: 'Server error' });
@@ -197,6 +286,7 @@ async function migrate() {
   if (owned.modifiedCount) console.log(`Gave ${owned.modifiedCount} old entries to ${users[0].name}`);
   await Entry.syncIndexes(); // drops the old one-person unique index
   await Topic.syncIndexes();
+  await Material.syncIndexes();
 
   if ((await Topic.estimatedDocumentCount()) === 0) {
     const all = await Entry.find().sort({ date: 1 }).lean();

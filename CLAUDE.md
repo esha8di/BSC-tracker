@@ -20,7 +20,11 @@ A small web app where two people (**Esha** and **Fahim**) track their BCS (Bangl
    - One card per subject listing that person's topics with their red/green status and a done/total count.
    - Filled automatically from the weekly table (when a cell is left), and editable: rename, delete (×), add new, toggle status (✓/✗ button).
    - The list and the table share the same status: changing colour in one place changes it in the other.
-3. **Two people**: Esha (teal accent) and Fahim (indigo accent). Each has separate table entries and topic list. Last selected person and tab are remembered in `localStorage`.
+3. **Study materials** (tab `📚 ম্যাটেরিয়াল`)
+   - One card per subject listing that person's materials (books, PDFs, videos, notes), each with an optional http(s) link (🔗 opens it in a new tab).
+   - Each material is red (`pending`, বাকি) or green (`done`, শেষ); ✓/✗ button toggles. Add (name + optional link), rename, change/remove link (prompt), delete.
+   - Independent from the weekly table (not auto-filled).
+4. **Two people**: Esha (teal accent) and Fahim (indigo accent). Each has separate table entries and topic list. Last selected person and tab are remembered in `localStorage`.
 
 ## Tech stack and files
 
@@ -32,6 +36,7 @@ backend/app.js          Express app: all API routes, DB connection (connectDB), 
 backend/server.js       Local runner: app.listen(PORT) — used by `npm start`
 backend/models/Entry.js One weekly-table cell: { user, date, subject, topic }  unique (user, date, subject)
 backend/models/Topic.js One topic-list item:  { user, subject, name, date, status }  unique (user, subject, name)
+backend/models/Material.js One study material: { user, subject, name, link, status }  (no unique constraint)
 backend/subjects.js     The table rows (id + Bangla name + group). Edit here to add/rename subjects.
 backend/users.js        The two people (id + display name).
 backend/.env            MONGO_URI (+ PORT). SECRET — never commit, never print.
@@ -65,6 +70,10 @@ backend/package.json    Same deps; lets `cd backend && npm start` also work
 | POST | `/api/topics` | `{ user, subject, name, status?, date? }` | 409 if duplicate |
 | PATCH | `/api/topics/:id` | `{ name?, status? }` | 409 if rename collides |
 | DELETE | `/api/topics/:id` | — | |
+| GET | `/api/materials` | `?user=` | that person's materials |
+| POST | `/api/materials` | `{ user, subject, name, link?, status? }` | link must be http(s) or empty |
+| PATCH | `/api/materials/:id` | `{ name?, link?, status? }` | |
+| DELETE | `/api/materials/:id` | — | |
 
 Routes after `/api/users` call `connectDB()` first (cached connection; works on Vercel serverless). `migrate()` runs once per connection and is idempotent.
 
@@ -81,7 +90,7 @@ npm start            # http://localhost:3000
 
 There is no automated test suite. Before pushing:
 1. `node --check backend/app.js` and `node --check frontend/app.js`.
-2. Start a server on a spare port and exercise the API with `curl`. **This is the real production database** — use test data dated `2000-01-01` and delete it afterwards (`Entry.deleteMany({date:'2000-01-01'})`, `Topic.deleteMany({date:'2000-01-01'})`). Never delete or modify Esha's or Fahim's real data.
+2. Start a server on a spare port and exercise the API with `curl`. **This is the real production database** — use test data dated `2000-01-01` and delete it afterwards (`Entry.deleteMany({date:'2000-01-01'})`, `Topic.deleteMany({date:'2000-01-01'})`). Materials have no date: name test materials `ZZTEST …` and delete with `Material.deleteMany({name:/^ZZTEST/})`. Never delete or modify Esha's or Fahim's real data.
 3. Stop only the server process you started (find it by its port).
 
 ## Making a change and publishing it
