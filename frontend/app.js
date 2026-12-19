@@ -454,8 +454,6 @@ function renderTopics(user, store) {
       const done = list.filter((t) => statusOf(t) === 'done').length;
       badge.textContent = `${bn(done)}/${bn(list.length)} সম্পন্ন`;
       badge.className = 'badge' + (list.length ? '' : ' zero');
-      sideCount.textContent = bn(list.length);
-      sideCount.className = 'badge' + (list.length ? '' : ' zero');
       empty.hidden = list.length > 0;
       updateSummary();
     };
