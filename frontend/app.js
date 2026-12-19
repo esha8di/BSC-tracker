@@ -1023,8 +1023,12 @@ function renderPrep(user, list) {
   wrap.appendChild(summary);
   const updateSummary = () => {
     const name = users.find((u) => u.id === user)?.name || user;
-    summary.innerHTML = `${name} — মোট <b>${bn(list.length)}</b>টি প্রস্তুতির টপিক`;
+    const done = list.filter((t) => t.status === 'done').length;
+    summary.innerHTML = `${name} — মোট <b>${bn(list.length)}</b>টি টপিক · `
+      + `<span class="sum-done">${bn(done)}টি সম্পন্ন</span> · <span class="sum-pending">${bn(list.length - done)}টি বাকি</span>`;
   };
+  // Old topics have no date: use the day they were created.
+  const dateOf = (t) => t.date || (t.createdAt ? toISO(new Date(t.createdAt)) : '');
 
   // ---- add form ----
   const form = el('form', 'card job-form');
@@ -1035,10 +1039,16 @@ function renderPrep(user, list) {
   fDesc.placeholder = 'বিবরণ (ঐচ্ছিক) — কী পড়বেন, রিসোর্স, নোট…';
   fDesc.maxLength = 5000;
   fDesc.rows = 3;
+  const fDateLabel = el('label', 'job-date');
+  const fDate = el('input');
+  fDate.type = 'date';
+  fDate.value = toISO(new Date());
+  fDate.required = true;
+  fDateLabel.append(el('span', '', 'তারিখ'), fDate);
   const fSubmit = el('button', 'pill', 'যোগ করুন');
   fSubmit.type = 'submit';
-  const btns = el('div', 'job-btns');
-  btns.appendChild(fSubmit);
+  const btns = el('div', 'job-btns prep-btns');
+  btns.append(fDateLabel, fSubmit);
   form.append(el('div', 'job-form-title', '+ নতুন টপিক'), fName, fDesc, btns);
   wrap.appendChild(form);
 
@@ -1051,16 +1061,49 @@ function renderPrep(user, list) {
     updateSummary();
   };
 
+  const cards = new Map(); // topic -> card element
+  // Newest date first; same date: newest added first.
+  const order = () => {
+    const sorted = [...list].sort((a, b) =>
+      dateOf(b).localeCompare(dateOf(a)) || String(b.createdAt).localeCompare(String(a.createdAt)));
+    for (const t of sorted) ol.appendChild(cards.get(t));
+  };
+
   const prepCard = (t) => {
     const card = el('div', 'card prep-card');
     const head = el('div', 'prep-head');
+    const st = el('button', 'st');
     const name = el('input', 'prep-name');
     name.value = t.name;
     name.maxLength = 200;
     name.setAttribute('aria-label', 'টপিকের নাম');
+    const date = el('span', 'prep-date', dateOf(t) ? '📅 ' + longDate(dateOf(t)) : '');
     const del = el('button', 'del', '×');
     del.title = 'মুছে ফেলুন';
-    head.append(name, del);
+    head.append(st, name, date, del);
+
+    // red = not done, green = done; tap ✓/✗ to switch
+    const paint = () => {
+      const done = t.status === 'done';
+      card.classList.toggle('done', done);
+      card.classList.toggle('pending', !done);
+      st.textContent = done ? '✓' : '✗';
+      st.title = done ? 'সম্পন্ন — বাকি করতে চাপুন' : 'বাকি — সম্পন্ন করতে চাপুন';
+    };
+    paint();
+    st.addEventListener('click', async () => {
+      const old = t.status;
+      t.status = old === 'done' ? 'pending' : 'done';
+      paint();
+      refresh();
+      try {
+        await track(api(`/api/prep/${t._id}`, jsonOpts('PATCH', { status: t.status })));
+      } catch (err) {
+        t.status = old;
+        paint();
+        refresh();
+      }
+    });
     const desc = el('textarea', 'prep-desc');
     desc.value = t.description || '';
     desc.placeholder = 'বিবরণ লিখুন…';
@@ -1111,17 +1154,19 @@ function renderPrep(user, list) {
       try {
         await track(api(`/api/prep/${t._id}`, { method: 'DELETE' }));
         list.splice(list.indexOf(t), 1);
+        cards.delete(t);
         card.remove();
         refresh();
       } catch (err) {
         alert('মুছে ফেলা যায়নি।');
       }
     });
+    cards.set(t, card);
     return card;
   };
 
-  // newest first
-  for (const t of [...list].reverse()) ol.appendChild(prepCard(t));
+  for (const t of list) prepCard(t);
+  order();
   ol.querySelectorAll('.prep-desc').forEach(autosize);
   refresh();
 
@@ -1131,12 +1176,14 @@ function renderPrep(user, list) {
     if (!nameV) { fName.focus(); return; }
     fSubmit.disabled = true;
     try {
-      const t = await track(api('/api/prep', jsonOpts('POST', { user, name: nameV, description: fDesc.value.trim() })));
+      const date = fDate.value || toISO(new Date());
+      const t = await track(api('/api/prep', jsonOpts('POST', { user, name: nameV, description: fDesc.value.trim(), date })));
       list.push(t);
       const card = prepCard(t);
-      ol.prepend(card);
+      order();
       autosize(card.querySelector('.prep-desc'));
-      form.reset();
+      fName.value = '';
+      fDesc.value = '';
       refresh();
       fName.focus();
     } catch (err) {

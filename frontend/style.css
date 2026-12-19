@@ -541,6 +541,26 @@ body.view-list .week-only { display: none !important; }
   border-radius: 4px;
 }
 .prep-card .del:hover { color: #b42318; background: #fde8e8; }
+.prep-card { border-left: 5px solid var(--line); }
+.prep-card.pending { background: var(--pend-bg); border-color: var(--pend-line); border-left-color: #dc2626; }
+.prep-card.done    { background: var(--done-bg); border-color: var(--done-line); border-left-color: #16a34a; }
+.prep-card.pending .prep-name { color: var(--pend-ink); }
+.prep-card.done .prep-name    { color: var(--done-ink); }
+.prep-card .st {
+  width: 28px; height: 28px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0;
+}
+.prep-card.done .st    { background: #16a34a; border-color: #16a34a; color: #fff; }
+.prep-card.pending .st { background: #fff; border-color: var(--pend-line); color: #dc2626; }
+.prep-date { flex: none; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.prep-btns { align-items: center; justify-content: space-between; }
+.prep-btns .job-date input { width: auto; }
 
 /* ---------- phones ---------- */
 @media (max-width: 760px) {
@@ -569,4 +589,6 @@ body.view-list .week-only { display: none !important; }
   .mode { padding: 6px 16px; font-size: 14px; }
   .job-row { flex-direction: column; }
   .job-grid { grid-template-columns: 1fr; }
+  .prep-head { flex-wrap: wrap; }
+  .prep-date { order: 3; width: 100%; padding-left: 40px; font-size: 12px; }
 }

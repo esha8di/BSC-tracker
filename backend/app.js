@@ -385,6 +385,18 @@ function readPrep(body, partial) {
     if (description.length > 5000) return 'Description too long';
     out.description = description;
   }
+  if (body.date !== undefined) {
+    if (!DATE_RE.test(String(body.date))) return 'Invalid date';
+    out.date = body.date;
+  } else if (!partial) {
+    const now = new Date();
+    out.date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
+  if (!partial || body.status !== undefined) {
+    const status = body.status ?? 'pending';
+    if (!STATUSES.has(status)) return 'Invalid status';
+    out.status = status;
+  }
   return out;
 }
 
@@ -400,7 +412,7 @@ app.get('/api/prep', async (req, res, next) => {
   }
 });
 
-// POST /api/prep  { user, name, description? }
+// POST /api/prep  { user, name, description?, date?, status? }
 app.post('/api/prep', async (req, res, next) => {
   try {
     const body = req.body || {};
@@ -414,7 +426,7 @@ app.post('/api/prep', async (req, res, next) => {
   }
 });
 
-// PATCH /api/prep/:id  { name?, description? }
+// PATCH /api/prep/:id  { name?, description?, date?, status? }
 app.patch('/api/prep/:id', async (req, res, next) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return badRequest(res, 'Invalid id');
