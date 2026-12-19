@@ -12,7 +12,7 @@
 <body>
   <header class="top">
     <div class="brand">
-      <h1>বিসিএস প্রস্তুতি ট্র্যাকার</h1>
+      <h1 id="title">বিসিএস প্রস্তুতি ট্র্যাকার</h1>
       <div id="users" class="users" role="tablist" aria-label="কার ট্র্যাকার"></div>
     </div>
     <div class="nav week-only">
@@ -29,10 +29,17 @@
     </div>
   </header>
 
+  <nav class="modes" role="tablist" aria-label="প্রস্তুতির ধরন">
+    <button data-mode="bcs" class="mode active">🎓 বিসিএস</button>
+    <button data-mode="job" class="mode">💻 আইটি জব</button>
+  </nav>
+
   <nav class="tabs" role="tablist">
-    <button data-view="week" class="tab active">📅 সাপ্তাহিক টেবিল</button>
-    <button data-view="topics" class="tab">📋 টপিক তালিকা</button>
-    <button data-view="materials" class="tab">📚 ম্যাটেরিয়াল</button>
+    <button data-view="week" data-for="bcs" class="tab active">📅 সাপ্তাহিক টেবিল</button>
+    <button data-view="topics" data-for="bcs" class="tab">📋 টপিক তালিকা</button>
+    <button data-view="materials" data-for="bcs" class="tab">📚 ম্যাটেরিয়াল</button>
+    <button data-view="jobs" data-for="job" class="tab" hidden>💼 জব ট্র্যাকার</button>
+    <button data-view="jobprep" data-for="job" class="tab" hidden>🧠 জব প্রস্তুতি</button>
   </nav>
 
   <main id="viewport" class="viewport week-only">
@@ -45,6 +52,8 @@
 
   <section id="topics-view" class="topics-view" hidden></section>
   <section id="materials-view" class="topics-view" hidden></section>
+  <section id="jobs-view" class="topics-view" hidden></section>
+  <section id="jobprep-view" class="topics-view" hidden></section>
 
   <script src="app.js"></script>
 </body>

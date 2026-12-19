@@ -9,6 +9,8 @@ A small web app where two people (**Esha** and **Fahim**) track their BCS (Bangl
 
 ## Features (what the user sees)
 
+The page has **two sections**, picked by a switch under the header (`🎓 বিসিএস` | `💻 আইটি জব`). Each section has its own tabs; the header title changes with the section. Items 1–3 are the BCS section, item 4 is the IT-job section.
+
 1. **Weekly table** (tab `📅 সাপ্তাহিক টেবিল`)
    - Columns = 7 weekdays, **week starts Saturday** (শনিবার … শুক্রবার), with Bangla dates; today's column is highlighted.
    - Rows = BCS subjects (from `backend/subjects.js`). Bangla and English are each split into "ভাষা ও ব্যাকরণ" and "সাহিত্য".
@@ -25,7 +27,10 @@ A small web app where two people (**Esha** and **Fahim**) track their BCS (Bangl
    - **Simple list — no colours / done status** (the user asked for this). **One add box only**: if the text is an http(s) URL it is saved with `link` = that URL and shown as a clickable link (opens new tab); otherwise it is plain text. Items can only be deleted (×) — no rename / link editing. Card badge = count.
    - Independent from the weekly table (not auto-filled).
    - The `Material.status` field still exists in the model/API but the UI does not use it.
-4. **Two people**: Esha (teal accent) and Fahim (indigo accent). Each has separate table entries and topic list. Last selected person and tab are remembered in `localStorage`.
+4. **IT job section** (switch `💻 আইটি জব`) — independent from all BCS data.
+   - **Job tracker** (tab `💼 জব ট্র্যাকার`): job posts with position (required), company, link, deadline (date), status and note. One form at the top adds a post; ✎ on a card loads it into the same form for editing. Status is changed from the dropdown on each card: `saved` আবেদন বাকি, `applied` আবেদন করেছি, `exam` পরীক্ষা, `interview` ইন্টারভিউ, `offer` অফার পেয়েছি, `rejected` বাদ পড়েছি (each has its own colour). Filter chips by status. Cards are sorted: upcoming deadlines (soonest first), no deadline, past deadline, rejected last. A deadline ≤3 days away on a not-yet-applied post is shown in red.
+   - **Job prep** (tab `🧠 জব প্রস্তুতি`): topics with a name and a free-text description (newest first). Name edits save on Enter/leaving; description saves while typing (debounced 800 ms) and when leaving the box. Delete with ×. No done status.
+5. **Two people**: Esha (teal accent) and Fahim (indigo accent). Each has separate data in every tab. Last selected person and tab are remembered in `localStorage` (`bcs-user`, `bcs-view`, plus `bcs-view-bcs` / `bcs-view-job` = last tab of each section).
 
 ## Tech stack and files
 
@@ -38,6 +43,8 @@ backend/server.js       Local runner: app.listen(PORT) — used by `npm start`
 backend/models/Entry.js One weekly-table cell: { user, date, subject, topic }  unique (user, date, subject)
 backend/models/Topic.js One topic-list item:  { user, subject, name, date, status }  unique (user, subject, name)
 backend/models/Material.js One study material: { user, subject, name, link, status }  (no unique constraint)
+backend/models/Job.js   One IT job post: { user, title, company, link, deadline ('' or YYYY-MM-DD), status, note }
+backend/models/PrepTopic.js One IT-job prep topic: { user, name, description }
 backend/subjects.js     The table rows (id + Bangla name + group). Edit here to add/rename subjects.
 backend/users.js        The two people (id + display name).
 backend/.env            MONGO_URI (+ PORT). SECRET — never commit, never print.
@@ -75,6 +82,14 @@ backend/package.json    Same deps; lets `cd backend && npm start` also work
 | POST | `/api/materials` | `{ user, subject, name, link?, status? }` | link must be http(s) or empty |
 | PATCH | `/api/materials/:id` | `{ name?, link?, status? }` | |
 | DELETE | `/api/materials/:id` | — | |
+| GET | `/api/jobs` | `?user=` | that person's job posts |
+| POST | `/api/jobs` | `{ user, title, company?, link?, deadline?, status?, note? }` | status one of `Job.STATUSES`; link http(s) or empty; note ≤ 2000 |
+| PATCH | `/api/jobs/:id` | any of the fields above except user | |
+| DELETE | `/api/jobs/:id` | — | |
+| GET | `/api/prep` | `?user=` | that person's job-prep topics |
+| POST | `/api/prep` | `{ user, name, description? }` | description ≤ 5000 chars |
+| PATCH | `/api/prep/:id` | `{ name?, description? }` | |
+| DELETE | `/api/prep/:id` | — | |
 
 Routes after `/api/users` call `connectDB()` first (cached connection; works on Vercel serverless). `migrate()` runs once per connection and is idempotent.
 
@@ -91,7 +106,7 @@ npm start            # http://localhost:3000
 
 There is no automated test suite. Before pushing:
 1. `node --check backend/app.js` and `node --check frontend/app.js`.
-2. Start a server on a spare port and exercise the API with `curl`. **This is the real production database** — use test data dated `2000-01-01` and delete it afterwards (`Entry.deleteMany({date:'2000-01-01'})`, `Topic.deleteMany({date:'2000-01-01'})`). Materials have no date: name test materials `ZZTEST …` and delete with `Material.deleteMany({name:/^ZZTEST/})`. Never delete or modify Esha's or Fahim's real data.
+2. Start a server on a spare port and exercise the API with `curl`. **This is the real production database** — use test data dated `2000-01-01` and delete it afterwards (`Entry.deleteMany({date:'2000-01-01'})`, `Topic.deleteMany({date:'2000-01-01'})`). Materials, jobs and prep topics have no date: start their name/title with `ZZTEST` and delete with `Material.deleteMany({name:/^ZZTEST/})`, `Job.deleteMany({title:/^ZZTEST/})`, `PrepTopic.deleteMany({name:/^ZZTEST/})`. Never delete or modify Esha's or Fahim's real data.
 3. Stop only the server process you started (find it by its port).
 
 ## Making a change and publishing it

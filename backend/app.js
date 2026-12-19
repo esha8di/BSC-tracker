@@ -6,6 +6,8 @@ const mongoose = require('mongoose');
 const Entry = require('./models/Entry');
 const Topic = require('./models/Topic');
 const Material = require('./models/Material');
+const Job = require('./models/Job');
+const PrepTopic = require('./models/PrepTopic');
 const subjects = require('./subjects');
 const users = require('./users');
 
@@ -275,6 +277,169 @@ app.delete('/api/materials/:id', async (req, res, next) => {
   }
 });
 
+// ---------- IT job: job posts ----------
+
+const JOB_STATUSES = new Set(Job.STATUSES);
+
+// Reads the job fields from a request body. With partial=true only the fields present are read.
+// Returns an object of clean fields, or a string with the error.
+function readJob(body, partial) {
+  const out = {};
+  const want = (k) => !partial || body[k] !== undefined;
+  if (want('title')) {
+    const title = cleanName(body.title);
+    if (!title || title.length > 200) return 'Invalid title';
+    out.title = title;
+  }
+  if (want('company')) {
+    const company = cleanName(body.company);
+    if (company.length > 200) return 'Invalid company';
+    out.company = company;
+  }
+  if (want('link')) {
+    const link = cleanLink(body.link);
+    if (link === null) return 'Invalid link';
+    out.link = link;
+  }
+  if (want('deadline')) {
+    const deadline = String(body.deadline ?? '').trim();
+    if (deadline && !DATE_RE.test(deadline)) return 'Invalid deadline';
+    out.deadline = deadline;
+  }
+  if (want('status')) {
+    const status = body.status ?? 'saved';
+    if (!JOB_STATUSES.has(status)) return 'Invalid status';
+    out.status = status;
+  }
+  if (want('note')) {
+    const note = String(body.note ?? '').trim();
+    if (note.length > 2000) return 'Note too long';
+    out.note = note;
+  }
+  return out;
+}
+
+// GET /api/jobs?user=esha
+app.get('/api/jobs', async (req, res, next) => {
+  try {
+    const { user } = req.query;
+    if (!USER_IDS.has(user)) return badRequest(res, 'Unknown user');
+    const jobs = await Job.find({ user }, { user: 0, __v: 0, updatedAt: 0 }).sort({ createdAt: 1 }).lean();
+    res.json(jobs);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/jobs  { user, title, company?, link?, deadline?, status?, note? }
+app.post('/api/jobs', async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    if (!USER_IDS.has(body.user)) return badRequest(res, 'Unknown user');
+    const fields = readJob(body, false);
+    if (typeof fields === 'string') return badRequest(res, fields);
+    const job = await Job.create({ user: body.user, ...fields });
+    res.status(201).json(job);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/jobs/:id  { title?, company?, link?, deadline?, status?, note? }
+app.patch('/api/jobs/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return badRequest(res, 'Invalid id');
+    const fields = readJob(req.body || {}, true);
+    if (typeof fields === 'string') return badRequest(res, fields);
+    if (!Object.keys(fields).length) return badRequest(res, 'Nothing to change');
+    const job = await Job.findByIdAndUpdate(req.params.id, { $set: fields }, { new: true });
+    if (!job) return res.status(404).json({ error: 'Not found' });
+    res.json(job);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/jobs/:id
+app.delete('/api/jobs/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return badRequest(res, 'Invalid id');
+    await Job.deleteOne({ _id: req.params.id });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------- IT job: preparation topics ----------
+
+function readPrep(body, partial) {
+  const out = {};
+  if (!partial || body.name !== undefined) {
+    const name = cleanName(body.name);
+    if (!name || name.length > 200) return 'Invalid name';
+    out.name = name;
+  }
+  if (!partial || body.description !== undefined) {
+    const description = String(body.description ?? '').trim();
+    if (description.length > 5000) return 'Description too long';
+    out.description = description;
+  }
+  return out;
+}
+
+// GET /api/prep?user=esha
+app.get('/api/prep', async (req, res, next) => {
+  try {
+    const { user } = req.query;
+    if (!USER_IDS.has(user)) return badRequest(res, 'Unknown user');
+    const list = await PrepTopic.find({ user }, { user: 0, __v: 0, updatedAt: 0 }).sort({ createdAt: 1 }).lean();
+    res.json(list);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/prep  { user, name, description? }
+app.post('/api/prep', async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    if (!USER_IDS.has(body.user)) return badRequest(res, 'Unknown user');
+    const fields = readPrep(body, false);
+    if (typeof fields === 'string') return badRequest(res, fields);
+    const topic = await PrepTopic.create({ user: body.user, ...fields });
+    res.status(201).json(topic);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/prep/:id  { name?, description? }
+app.patch('/api/prep/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return badRequest(res, 'Invalid id');
+    const fields = readPrep(req.body || {}, true);
+    if (typeof fields === 'string') return badRequest(res, fields);
+    if (!Object.keys(fields).length) return badRequest(res, 'Nothing to change');
+    const topic = await PrepTopic.findByIdAndUpdate(req.params.id, { $set: fields }, { new: true });
+    if (!topic) return res.status(404).json({ error: 'Not found' });
+    res.json(topic);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/prep/:id
+app.delete('/api/prep/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return badRequest(res, 'Invalid id');
+    await PrepTopic.deleteOne({ _id: req.params.id });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.use((err, req, res, next) => {
   console.error(err);
   res.status(500).json({ error: 'Server error' });
@@ -287,6 +452,8 @@ async function migrate() {
   await Entry.syncIndexes(); // drops the old one-person unique index
   await Topic.syncIndexes();
   await Material.syncIndexes();
+  await Job.syncIndexes();
+  await PrepTopic.syncIndexes();
 
   if ((await Topic.estimatedDocumentCount()) === 0) {
     const all = await Entry.find().sort({ date: 1 }).lean();

@@ -46,8 +46,14 @@ const viewport = $('viewport');
 const statusEl = $('status');
 const topicsView = $('topics-view');
 const materialsView = $('materials-view');
+const jobsView = $('jobs-view');
+const jobprepView = $('jobprep-view');
 
-const VIEWS = ['week', 'topics', 'materials'];
+// Two sections ("modes"), each with its own tabs.
+const MODE_VIEWS = { bcs: ['week', 'topics', 'materials'], job: ['jobs', 'jobprep'] };
+const MODE_TITLES = { bcs: 'বিসিএস প্রস্তুতি ট্র্যাকার', job: 'আইটি জব প্রস্তুতি ট্র্যাকার' };
+const VIEWS = [...MODE_VIEWS.bcs, ...MODE_VIEWS.job];
+const modeOf = (v) => (MODE_VIEWS.job.includes(v) ? 'job' : 'bcs');
 let subjects = [];
 let users = [];
 let currentUser = localStorage.getItem('bcs-user') || '';
@@ -724,6 +730,423 @@ function renderMaterials(user, all) {
   select(selected);
 }
 
+// ===================== IT job: job tracker =====================
+const JOB_STATUS = [
+  { id: 'saved',     name: 'আবেদন বাকি' },
+  { id: 'applied',   name: 'আবেদন করেছি' },
+  { id: 'exam',      name: 'পরীক্ষা' },
+  { id: 'interview', name: 'ইন্টারভিউ' },
+  { id: 'offer',     name: 'অফার পেয়েছি' },
+  { id: 'rejected',  name: 'বাদ পড়েছি' },
+];
+const LINK_RE = /^https?:\/\/\S+$/i;
+const longDate = (iso) => {
+  const [y, m, d] = iso.split('-').map(Number);
+  return `${bn(d)} ${BN_MONTHS[m - 1]} ${bn(y)}`;
+};
+// Whole days from today (local) to an ISO date; negative = already past.
+const daysUntil = (iso) => {
+  const [y, m, d] = iso.split('-').map(Number);
+  const now = new Date();
+  return Math.round((new Date(y, m - 1, d) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5);
+};
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+
+let jobsToken = 0;
+let jobFilter = 'all';
+async function loadJobs() {
+  const user = currentUser;
+  const token = ++jobsToken;
+  showMessage(jobsView, 'লোড হচ্ছে…');
+  try {
+    const list = await api(`/api/jobs?user=${encodeURIComponent(user)}`);
+    if (token !== jobsToken) return;
+    renderJobs(user, list);
+  } catch (err) {
+    if (token !== jobsToken) return;
+    showMessage(jobsView, 'জব তালিকা লোড করা যায়নি। (' + err.message + ')', true);
+  }
+}
+
+// Upcoming deadlines first (soonest on top), then no deadline, then past deadlines, rejected last.
+function jobRank(j) {
+  if (j.status === 'rejected') return [3, 0];
+  if (!j.deadline) return [1, 0];
+  const d = daysUntil(j.deadline);
+  return d >= 0 ? [0, d] : [2, -d];
+}
+
+function renderJobs(user, list) {
+  jobsView.innerHTML = '';
+  const wrap = el('div', 'job-wrap');
+  jobsView.appendChild(wrap);
+
+  const summary = el('p', 'topics-summary');
+  wrap.appendChild(summary);
+
+  // ---- add / edit form ----
+  const form = el('form', 'card job-form');
+  form.noValidate = true;
+  const formTitle = el('div', 'job-form-title', '+ নতুন জব পোস্ট');
+  const fTitle = el('input');
+  fTitle.placeholder = 'পদের নাম * (যেমন: Junior Software Engineer)';
+  fTitle.maxLength = 200;
+  const fCompany = el('input');
+  fCompany.placeholder = 'প্রতিষ্ঠান';
+  fCompany.maxLength = 200;
+  const fLink = el('input');
+  fLink.type = 'url';
+  fLink.placeholder = '🔗 বিজ্ঞপ্তির লিংক (ঐচ্ছিক)';
+  fLink.maxLength = 500;
+  const fDeadlineLabel = el('label', 'job-date');
+  const fDeadline = el('input');
+  fDeadline.type = 'date';
+  fDeadlineLabel.append(el('span', '', 'শেষ তারিখ'), fDeadline);
+  const fNote = el('textarea');
+  fNote.placeholder = 'নোট (ঐচ্ছিক) — যোগ্যতা, বেতন, পরীক্ষার তারিখ…';
+  fNote.maxLength = 2000;
+  fNote.rows = 2;
+  const fSubmit = el('button', 'pill', 'যোগ করুন');
+  fSubmit.type = 'submit';
+  const fCancel = el('button', 'pill ghost', 'বাতিল');
+  fCancel.type = 'button';
+  fCancel.hidden = true;
+  const row1 = el('div', 'job-row');
+  row1.append(fTitle, fCompany);
+  const row2 = el('div', 'job-row');
+  row2.append(fLink, fDeadlineLabel);
+  const btns = el('div', 'job-btns');
+  btns.append(fCancel, fSubmit);
+  form.append(formTitle, row1, row2, fNote, btns);
+  wrap.appendChild(form);
+
+  let editing = null;
+  const resetForm = () => {
+    editing = null;
+    form.reset();
+    formTitle.textContent = '+ নতুন জব পোস্ট';
+    fSubmit.textContent = 'যোগ করুন';
+    fCancel.hidden = true;
+    form.classList.remove('editing');
+  };
+  const startEdit = (j) => {
+    editing = j;
+    fTitle.value = j.title;
+    fCompany.value = j.company || '';
+    fLink.value = j.link || '';
+    fDeadline.value = j.deadline || '';
+    fNote.value = j.note || '';
+    formTitle.textContent = '✎ জব পোস্ট সম্পাদনা';
+    fSubmit.textContent = 'সংরক্ষণ করুন';
+    fCancel.hidden = false;
+    form.classList.add('editing');
+    form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    fTitle.focus({ preventScroll: true });
+  };
+  fCancel.addEventListener('click', resetForm);
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const data = {
+      title: fTitle.value.trim().replace(/\s+/g, ' '),
+      company: fCompany.value.trim().replace(/\s+/g, ' '),
+      link: fLink.value.trim(),
+      deadline: fDeadline.value,
+      note: fNote.value.trim(),
+    };
+    if (!data.title) { fTitle.focus(); return; }
+    if (data.link && !LINK_RE.test(data.link)) {
+      alert('লিংক অবশ্যই http:// বা https:// দিয়ে শুরু হতে হবে।');
+      fLink.focus();
+      return;
+    }
+    fSubmit.disabled = true;
+    try {
+      if (editing) {
+        const saved = await track(api(`/api/jobs/${editing._id}`, jsonOpts('PATCH', data)));
+        Object.assign(editing, saved);
+      } else {
+        const saved = await track(api('/api/jobs', jsonOpts('POST', { user, ...data })));
+        list.push(saved);
+        if (jobFilter !== 'all' && jobFilter !== saved.status) jobFilter = 'all';
+      }
+      resetForm();
+      paint();
+    } catch (err) {
+      alert('সংরক্ষণ করা যায়নি। (' + err.message + ')');
+    } finally {
+      fSubmit.disabled = false;
+    }
+  });
+
+  // ---- filter by status ----
+  const filters = el('div', 'job-filters');
+  wrap.appendChild(filters);
+  const grid = el('div', 'job-grid');
+  wrap.appendChild(grid);
+
+  const jobCard = (j) => {
+    const card = el('div', 'job-card st-' + j.status);
+    const top = el('div', 'job-top');
+    top.appendChild(el('div', 'job-title', j.title));
+    const sel = el('select', 'job-status');
+    sel.setAttribute('aria-label', 'অবস্থা');
+    for (const st of JOB_STATUS) {
+      const o = el('option', '', st.name);
+      o.value = st.id;
+      sel.appendChild(o);
+    }
+    sel.value = j.status;
+    sel.addEventListener('change', async () => {
+      const old = j.status;
+      j.status = sel.value;
+      try {
+        await track(api(`/api/jobs/${j._id}`, jsonOpts('PATCH', { status: j.status })));
+      } catch (err) {
+        j.status = old;
+        alert('অবস্থা বদলানো যায়নি।');
+      }
+      paint();
+    });
+    top.appendChild(sel);
+    card.appendChild(top);
+
+    if (j.company) card.appendChild(el('div', 'job-company', '🏢 ' + j.company));
+    if (j.deadline) {
+      const d = daysUntil(j.deadline);
+      const waiting = j.status === 'saved';
+      let left = '';
+      let cls = 'job-deadline';
+      if (d < 0) { left = 'সময় শেষ'; cls += ' over'; }
+      else if (d === 0) { left = 'আজই শেষ দিন!'; if (waiting) cls += ' soon'; }
+      else { left = `আর ${bn(d)} দিন বাকি`; if (waiting && d <= 3) cls += ' soon'; }
+      card.appendChild(el('div', cls, `⏰ শেষ তারিখ: ${longDate(j.deadline)} · ${left}`));
+    }
+    if (j.note) card.appendChild(el('div', 'job-note', j.note));
+
+    const actions = el('div', 'job-actions');
+    if (j.link) {
+      const a = el('a', 'job-link', '🔗 বিজ্ঞপ্তি দেখুন');
+      a.href = j.link;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.title = j.link;
+      actions.appendChild(a);
+    }
+    actions.appendChild(el('span', 'spacer'));
+    const edit = el('button', 'job-btn', '✎ সম্পাদনা');
+    edit.addEventListener('click', () => startEdit(j));
+    const del = el('button', 'job-btn danger', '× মুছুন');
+    del.addEventListener('click', async () => {
+      if (!confirm(`"${j.title}" মুছে ফেলবেন?`)) return;
+      try {
+        await track(api(`/api/jobs/${j._id}`, { method: 'DELETE' }));
+        list.splice(list.indexOf(j), 1);
+        if (editing === j) resetForm();
+        paint();
+      } catch (err) {
+        alert('মুছে ফেলা যায়নি।');
+      }
+    });
+    actions.append(edit, del);
+    card.appendChild(actions);
+    return card;
+  };
+
+  function paint() {
+    const name = users.find((u) => u.id === user)?.name || user;
+    const applied = list.filter((j) => j.status !== 'saved').length;
+    summary.innerHTML = `${name} — মোট <b>${bn(list.length)}</b>টি জব পোস্ট · ${bn(applied)}টিতে আবেদন করা হয়েছে`;
+
+    filters.innerHTML = '';
+    for (const f of [{ id: 'all', name: 'সব' }, ...JOB_STATUS]) {
+      const n = f.id === 'all' ? list.length : list.filter((j) => j.status === f.id).length;
+      if (f.id !== 'all' && !n && jobFilter !== f.id) continue;
+      const b = el('button', 'job-filter st-' + f.id + (jobFilter === f.id ? ' active' : ''), `${f.name} (${bn(n)})`);
+      b.addEventListener('click', () => { jobFilter = f.id; paint(); });
+      filters.appendChild(b);
+    }
+
+    grid.innerHTML = '';
+    const shown = list
+      .filter((j) => jobFilter === 'all' || j.status === jobFilter)
+      .sort((a, b) => {
+        const [ra, da] = jobRank(a), [rb, db] = jobRank(b);
+        return ra - rb || da - db || String(b.createdAt).localeCompare(String(a.createdAt));
+      });
+    if (!shown.length) {
+      grid.appendChild(el('div', 'message', list.length ? 'এই অবস্থায় কোনো জব নেই' : 'এখনো কোনো জব পোস্ট যোগ করা হয়নি — উপরের ফর্মে যোগ করুন'));
+      return;
+    }
+    for (const j of shown) grid.appendChild(jobCard(j));
+  }
+  paint();
+}
+
+// ===================== IT job: preparation topics =====================
+const prepTimers = new Map(); // topic id -> { timer, save }
+function flushPrep() {
+  for (const [id, p] of [...prepTimers]) {
+    clearTimeout(p.timer);
+    prepTimers.delete(id);
+    p.save();
+  }
+}
+window.addEventListener('pagehide', flushPrep);
+
+let prepToken = 0;
+async function loadPrep() {
+  const user = currentUser;
+  const token = ++prepToken;
+  showMessage(jobprepView, 'লোড হচ্ছে…');
+  try {
+    const list = await api(`/api/prep?user=${encodeURIComponent(user)}`);
+    if (token !== prepToken) return;
+    renderPrep(user, list);
+  } catch (err) {
+    if (token !== prepToken) return;
+    showMessage(jobprepView, 'টপিক লোড করা যায়নি। (' + err.message + ')', true);
+  }
+}
+
+function renderPrep(user, list) {
+  jobprepView.innerHTML = '';
+  const wrap = el('div', 'prep-wrap');
+  jobprepView.appendChild(wrap);
+
+  const summary = el('p', 'topics-summary');
+  wrap.appendChild(summary);
+  const updateSummary = () => {
+    const name = users.find((u) => u.id === user)?.name || user;
+    summary.innerHTML = `${name} — মোট <b>${bn(list.length)}</b>টি প্রস্তুতির টপিক`;
+  };
+
+  // ---- add form ----
+  const form = el('form', 'card job-form');
+  const fName = el('input');
+  fName.placeholder = 'টপিকের নাম * (যেমন: Data Structures, SQL Joins)';
+  fName.maxLength = 200;
+  const fDesc = el('textarea');
+  fDesc.placeholder = 'বিবরণ (ঐচ্ছিক) — কী পড়বেন, রিসোর্স, নোট…';
+  fDesc.maxLength = 5000;
+  fDesc.rows = 3;
+  const fSubmit = el('button', 'pill', 'যোগ করুন');
+  fSubmit.type = 'submit';
+  const btns = el('div', 'job-btns');
+  btns.appendChild(fSubmit);
+  form.append(el('div', 'job-form-title', '+ নতুন টপিক'), fName, fDesc, btns);
+  wrap.appendChild(form);
+
+  const ol = el('div', 'prep-list');
+  wrap.appendChild(ol);
+  const empty = el('div', 'message', 'এখনো কোনো টপিক নেই — উপরের ফর্মে যোগ করুন');
+  wrap.appendChild(empty);
+  const refresh = () => {
+    empty.hidden = list.length > 0;
+    updateSummary();
+  };
+
+  const prepCard = (t) => {
+    const card = el('div', 'card prep-card');
+    const head = el('div', 'prep-head');
+    const name = el('input', 'prep-name');
+    name.value = t.name;
+    name.maxLength = 200;
+    name.setAttribute('aria-label', 'টপিকের নাম');
+    const del = el('button', 'del', '×');
+    del.title = 'মুছে ফেলুন';
+    head.append(name, del);
+    const desc = el('textarea', 'prep-desc');
+    desc.value = t.description || '';
+    desc.placeholder = 'বিবরণ লিখুন…';
+    desc.maxLength = 5000;
+    desc.rows = 1;
+    card.append(head, desc);
+
+    name.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') name.blur();
+      if (e.key === 'Escape') { name.value = t.name; name.blur(); }
+    });
+    name.addEventListener('change', async () => {
+      const v = name.value.trim().replace(/\s+/g, ' ');
+      if (!v || v === t.name) { name.value = t.name; return; }
+      try {
+        await track(api(`/api/prep/${t._id}`, jsonOpts('PATCH', { name: v })));
+        t.name = v;
+        name.value = v;
+      } catch (err) {
+        name.value = t.name;
+      }
+    });
+
+    // description saves itself while typing (debounced) and when leaving the box
+    const saveDesc = () => {
+      const v = desc.value.trim();
+      if (v === (t.description || '')) return;
+      const old = t.description;
+      t.description = v;
+      track(api(`/api/prep/${t._id}`, jsonOpts('PATCH', { description: v }, { keepalive: true })))
+        .catch(() => { t.description = old; });
+    };
+    desc.addEventListener('input', () => {
+      autosize(desc);
+      clearTimeout(prepTimers.get(t._id)?.timer);
+      prepTimers.set(t._id, { timer: setTimeout(() => { prepTimers.delete(t._id); saveDesc(); }, 800), save: saveDesc });
+    });
+    desc.addEventListener('blur', () => {
+      clearTimeout(prepTimers.get(t._id)?.timer);
+      prepTimers.delete(t._id);
+      saveDesc();
+    });
+
+    del.addEventListener('click', async () => {
+      if (!confirm(`"${t.name}" মুছে ফেলবেন?`)) return;
+      clearTimeout(prepTimers.get(t._id)?.timer);
+      prepTimers.delete(t._id);
+      try {
+        await track(api(`/api/prep/${t._id}`, { method: 'DELETE' }));
+        list.splice(list.indexOf(t), 1);
+        card.remove();
+        refresh();
+      } catch (err) {
+        alert('মুছে ফেলা যায়নি।');
+      }
+    });
+    return card;
+  };
+
+  // newest first
+  for (const t of [...list].reverse()) ol.appendChild(prepCard(t));
+  ol.querySelectorAll('.prep-desc').forEach(autosize);
+  refresh();
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const nameV = fName.value.trim().replace(/\s+/g, ' ');
+    if (!nameV) { fName.focus(); return; }
+    fSubmit.disabled = true;
+    try {
+      const t = await track(api('/api/prep', jsonOpts('POST', { user, name: nameV, description: fDesc.value.trim() })));
+      list.push(t);
+      const card = prepCard(t);
+      ol.prepend(card);
+      autosize(card.querySelector('.prep-desc'));
+      form.reset();
+      refresh();
+      fName.focus();
+    } catch (err) {
+      alert('যোগ করা যায়নি। (' + err.message + ')');
+    } finally {
+      fSubmit.disabled = false;
+    }
+  });
+}
+
 // ===================== person + view switching =====================
 function renderUserSwitch() {
   const box = $('users');
@@ -747,6 +1170,7 @@ function switchUser(id) {
   if (id === currentUser) return;
   blurActive();
   flushAll();
+  flushPrep();
   currentUser = id;
   localStorage.setItem('bcs-user', id);
   document.body.dataset.user = id;
@@ -757,22 +1181,44 @@ function switchUser(id) {
 function setView(v) {
   blurActive();
   flushAll();
+  flushPrep();
   view = v;
   localStorage.setItem('bcs-view', v);
+  localStorage.setItem('bcs-view-' + modeOf(v), v);
   showView();
 }
 
+// Switch between the BCS section and the IT-job section; opens that section's last tab.
+function setMode(m) {
+  if (modeOf(view) === m) return;
+  const last = localStorage.getItem('bcs-view-' + m);
+  setView(MODE_VIEWS[m].includes(last) ? last : MODE_VIEWS[m][0]);
+}
+
 function showView() {
+  const mode = modeOf(view);
+  document.body.dataset.mode = mode;
   document.body.classList.toggle('view-list', view !== 'week');
-  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === view));
+  $('title').textContent = MODE_TITLES[mode];
+  document.title = MODE_TITLES[mode];
+  document.querySelectorAll('.mode').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+  document.querySelectorAll('.tab').forEach((t) => {
+    t.hidden = t.dataset.for !== mode;
+    t.classList.toggle('active', t.dataset.view === view);
+  });
   topicsView.hidden = view !== 'topics';
   materialsView.hidden = view !== 'materials';
+  jobsView.hidden = view !== 'jobs';
+  jobprepView.hidden = view !== 'jobprep';
   if (view === 'topics') loadTopics();
   else if (view === 'materials') loadMaterials();
+  else if (view === 'jobs') loadJobs();
+  else if (view === 'jobprep') loadPrep();
   else loadWeek();
 }
 
 document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => setView(t.dataset.view)));
+document.querySelectorAll('.mode').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 
 // ===================== week navigation + swipe =====================
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
